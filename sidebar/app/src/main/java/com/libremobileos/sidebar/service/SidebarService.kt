@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.ServiceManager
 import android.os.UserHandle
+import android.view.DragEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
@@ -122,6 +123,8 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         const val SIDELINE_POSITION_X = "sideline_position_x"
         const val SIDELINE_POSITION_Y_PORTRAIT = "sideline_position_y_portrait"
         const val SIDELINE_POSITION_Y_LANDSCAPE = "sideline_position_y_landscape"
+        const val ACTION_IMPORT_TO_SMART_CLIPBOARD =
+            "com.libremobileos.sidebar.action.IMPORT_TO_SMART_CLIPBOARD"
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -129,7 +132,10 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (serviceStarted) return START_STICKY
+        if (serviceStarted) {
+            handleAction(intent)
+            return START_STICKY
+        }
 
         userId = UserHandle.myUserId()
         if (userId != 0) {
@@ -148,6 +154,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sharedPrefs.registerOnSharedPreferenceChangeListener(this)
         iActivityManager.registerUserSwitchObserver(userSwitchObserver, TAG)
         
+        configureSidelineDragListener()
         serviceStarted = true
 
         isGameSpaceActive = Settings.Secure.getIntForUser(
@@ -161,6 +168,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             gameSpaceObserver,
             UserHandle.USER_ALL
         )
+        handleAction(intent)
 
         isShowingSidebar = false
         showSideline = sharedPrefs.getBoolean(SIDELINE, false)
@@ -170,6 +178,18 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         logger.d("screenWidth=$screenWidth screenHeight=$screenHeight showSideline=$showSideline autoEnabled=$autoEnabled")
         if (shouldShow) showView()
         return START_STICKY
+    }
+
+    private fun handleAction(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_IMPORT_TO_SMART_CLIPBOARD -> {
+                viewModel.addClipDataToSmartClipboard(
+                    clipData = intent.clipData,
+                    enableIfNeeded = true,
+                    showToast = true
+                )
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -442,6 +462,49 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 logger.e("failed to updateViewLayout: ", e)
             }
         }
+    }
+
+    private fun configureSidelineDragListener() {
+        val listener = View.OnDragListener setOnDragListener@ { _, event ->
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> {
+                    viewModel.supportsSmartClipboardContent(event.clipDescription)
+                }
+                DragEvent.ACTION_DROP -> {
+                    if (!viewModel.supportsSmartClipboardContent(event.clipDescription)) {
+                        return@setOnDragListener false
+                    }
+                    viewModel.addClipDataToSmartClipboard(
+                        clipData = event.clipData,
+                        enableIfNeeded = true,
+                        showToast = true
+                    )
+                    if (!isShowingSidebar) {
+                        showSidebar()
+                    }
+                    true
+                }
+                DragEvent.ACTION_DRAG_ENTERED -> {
+                    if (!isShowingSidebar && viewModel.supportsSmartClipboardContent(event.clipDescription)) {
+                        showSidebar()
+                    }
+                    true
+                }
+                DragEvent.ACTION_DRAG_LOCATION,
+                DragEvent.ACTION_DRAG_EXITED,
+                DragEvent.ACTION_DRAG_ENDED -> true
+                else -> false
+            }
+        }
+        sideLineView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                view.setOnDragListener(listener)
+            }
+
+            override fun onViewDetachedFromWindow(view: View) {
+                view.setOnDragListener(null)
+            }
+        })
     }
 
     private fun removeView() {
