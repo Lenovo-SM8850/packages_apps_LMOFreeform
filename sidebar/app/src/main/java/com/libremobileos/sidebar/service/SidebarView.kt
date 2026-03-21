@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
+import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -254,6 +255,29 @@ class SidebarView(
         }
         composeView.setOnTouchListener(dismissOnTap)
         windowView.setOnTouchListener(dismissOnTap)
+        composeView.setOnDragListener { _, event ->
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> {
+                    viewModel.supportsSmartClipboardContent(event.clipDescription)
+                }
+                DragEvent.ACTION_DROP -> {
+                    if (!viewModel.supportsSmartClipboardContent(event.clipDescription)) {
+                        return@setOnDragListener false
+                    }
+                    viewModel.addClipDataToSmartClipboard(
+                        clipData = event.clipData,
+                        enableIfNeeded = true,
+                        showToast = true
+                    )
+                    true
+                }
+                DragEvent.ACTION_DRAG_ENTERED,
+                DragEvent.ACTION_DRAG_LOCATION,
+                DragEvent.ACTION_DRAG_EXITED,
+                DragEvent.ACTION_DRAG_ENDED -> true
+                else -> false
+            }
+        }
 
         handler.post {
             if (isRemoved) return@post

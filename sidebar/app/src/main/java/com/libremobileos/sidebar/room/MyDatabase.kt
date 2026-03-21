@@ -5,15 +5,21 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import java.util.concurrent.Executors
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * @author sunshine
  * @date 2021/1/31
  */
-@Database(entities = [SidebarAppsEntity::class], version = 6, exportSchema = false)
+@Database(
+    entities = [SidebarAppsEntity::class, SmartClipboardEntity::class],
+    version = 9,
+    exportSchema = false
+)
 abstract class MyDatabase : RoomDatabase() {
     abstract val sidebarAppsDao: SidebarAppsDao
+    abstract val smartClipboardDao: SmartClipboardDao
 
     companion object {
         private var database: MyDatabase? = null
@@ -41,7 +47,10 @@ abstract class MyDatabase : RoomDatabase() {
             if (database == null) {
                 database = Room.databaseBuilder(context.applicationContext, MyDatabase::class.java, "database.db")
                     .addMigrations(MIGRATION_5_6)
+                    .fallbackToDestructiveMigration()
                     .allowMainThreadQueries()
+                    .setQueryExecutor(Executors.newSingleThreadExecutor())
+                    .setTransactionExecutor(Executors.newSingleThreadExecutor())
                     .build()
             }
             return database!!
