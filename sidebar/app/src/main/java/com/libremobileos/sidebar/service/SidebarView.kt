@@ -193,6 +193,9 @@ class SidebarView(
                 }
             }
         }.apply {
+            // The root is focusable to receive back and outside touches. Without this, the default
+            // focus highlight paints a translucent rectangle over the whole window when it has focus
+            defaultFocusHighlightEnabled = false
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         }
         val showShadow = sharedPrefs.getBoolean(SidebarService.SIDEBAR_SHOW_SHADOW, true)
