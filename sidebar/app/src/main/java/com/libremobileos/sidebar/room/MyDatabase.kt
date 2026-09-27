@@ -48,7 +48,6 @@ abstract class MyDatabase : RoomDatabase() {
                 database = Room.databaseBuilder(context.applicationContext, MyDatabase::class.java, "database.db")
                     .addMigrations(MIGRATION_5_6)
                     .fallbackToDestructiveMigration()
-                    .allowMainThreadQueries()
                     .setQueryExecutor(Executors.newSingleThreadExecutor())
                     .setTransactionExecutor(Executors.newSingleThreadExecutor())
                     .build()
