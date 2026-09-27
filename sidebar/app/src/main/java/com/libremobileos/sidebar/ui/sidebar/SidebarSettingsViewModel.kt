@@ -43,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -79,6 +80,19 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
         }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val sidebarEnabledFlow: StateFlow<Boolean>
+        get() = _sidebarEnabled.asStateFlow()
+    private val _sidebarEnabled = MutableStateFlow(false)
+    val predictedAppsEnabledFlow: StateFlow<Boolean>
+        get() = _predictedAppsEnabled.asStateFlow()
+    private val _predictedAppsEnabled = MutableStateFlow(true)
+    val smartClipboardEnabledFlow: StateFlow<Boolean>
+        get() = _smartClipboardEnabled.asStateFlow()
+    private val _smartClipboardEnabled = MutableStateFlow(false)
+    val expirationMinutesFlow: StateFlow<Int>
+        get() = _expirationMinutes.asStateFlow()
+    private val _expirationMinutes = MutableStateFlow(0)
+
     val isEnabled = UserHandle.myUserId() == 0
     private val appContext = application.applicationContext
     private lateinit var launcherApps: LauncherApps
@@ -89,6 +103,15 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
     private val handlerExecutor = HandlerExecutor(Handler())
     private var appPredictor: AppPredictor? = null
     private val mutex = Mutex()
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        when (key) {
+            SidebarService.SIDELINE -> _sidebarEnabled.value = getSidebarEnabled()
+            KEY_SHOW_PREDICTED_APPS -> _predictedAppsEnabled.value = isPredictedAppsEnabled()
+            KEY_SMART_CLIPBOARD -> _smartClipboardEnabled.value = getSmartClipboardEnabled()
+            KEY_CLIPBOARD_EXPIRATION_HOURS -> _expirationMinutes.value = getClipboardExpirationHours()
+        }
+    }
 
     private val userProfileReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -124,6 +147,11 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
             userManager = application.getSystemService(Context.USER_SERVICE) as UserManager
             appPredictionManager = application.getSystemService(AppPredictionManager::class.java)
             sp = appContext.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
+            _sidebarEnabled.value = getSidebarEnabled()
+            _predictedAppsEnabled.value = isPredictedAppsEnabled()
+            _smartClipboardEnabled.value = getSmartClipboardEnabled()
+            _expirationMinutes.value = getClipboardExpirationHours()
+            sp.registerOnSharedPreferenceChangeListener(prefsListener)
 
             if (isPredictedAppsEnabled()) registerAppPredictionCallback()
             observePinnedApps()
@@ -147,6 +175,7 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
         if (!isEnabled) return
         unregisterAppPredictionCallback()
         launcherApps.unregisterCallback(launcherAppsCallback)
+        runCatching { sp.unregisterOnSharedPreferenceChangeListener(prefsListener) }
         appContext.unregisterReceiver(userProfileReceiver)
     }
 
@@ -234,13 +263,29 @@ class SidebarSettingsViewModel(private val application: Application) : AndroidVi
             .apply()
     }
 
-    fun getClipboardExpirationHours(): Int =
-        sp.getInt(KEY_CLIPBOARD_EXPIRATION_HOURS, 0)
+    fun getClipboardExpirationHours(): Int {
+        return when (val v = sp.getInt(KEY_CLIPBOARD_EXPIRATION_HOURS, 0)) {
+            1 -> 60
+            24 -> 1440
+            168 -> 10080
+            else -> v
+        }
+    }
 
-    fun setClipboardExpirationHours(hours: Int) {
+    fun setClipboardExpirationHours(minutes: Int) {
         sp.edit()
-            .putInt(KEY_CLIPBOARD_EXPIRATION_HOURS, hours)
+            .putInt(KEY_CLIPBOARD_EXPIRATION_HOURS, minutes)
             .apply()
+    }
+
+    fun clearClipboardHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.clearUnpinnedReturningPaths().forEach { path ->
+                    runCatching { java.io.File(path).delete() }
+                }
+            }
+        }
     }
 
     @Synchronized

@@ -22,7 +22,7 @@ import android.view.DragEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
-import android.widget.Toast
+import android.os.Looper
 import androidx.appcompat.content.res.AppCompatResources
 import com.android.internal.policy.SystemBarUtils
 import com.libremobileos.sidebar.R
@@ -48,7 +48,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private var screenWidth = 0
     private var screenHeight = 0
     private val layoutParams = LayoutParams()
-    private val handler = Handler()
+    private val handler = Handler(Looper.getMainLooper())
     private val sidelineSpring by lazy { SidebarMotion.translationXSpring(sideLineView) }
     private val sideLineView by lazy {
         val gestureManager = MGestureManager(this@SidebarService, GestureListener(this@SidebarService))
@@ -155,6 +155,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         iActivityManager.registerUserSwitchObserver(userSwitchObserver, TAG)
         
         configureSidelineDragListener()
+        viewModel.registerClipboardCallbacks()
         serviceStarted = true
 
         isGameSpaceActive = Settings.Secure.getIntForUser(
@@ -222,6 +223,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sharedPrefs.unregisterOnSharedPreferenceChangeListener(this)
         iActivityManager.unregisterUserSwitchObserver(userSwitchObserver)
         removeView()
+        viewModel.unregisterCallbacks()
         viewModel.destroy()
     }
 
@@ -275,6 +277,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun showSidebar() {
         logger.d("showSidebar")
         if (isShowingSidebar) return
+        viewModel.requestClipboardSweep()
         sidebarView = createView().apply { showView() }
         isShowingSidebar = true
         animateHideSideline()
@@ -416,7 +419,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         handler.post {
             runCatching {
                 windowManager.addView(sideLineView, layoutParams)
-                viewModel.registerCallbacks()
+                viewModel.registerSidebarCallbacks()
             }.onFailure { e ->
                 logger.e("failed to add sideline view: ", e)
                 isShowingSideline = false
@@ -509,7 +512,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private fun removeView() {
         logger.d("removeView")
-        viewModel.unregisterCallbacks()
+        viewModel.unregisterSidebarCallbacks()
 
         if (isShowingSideline) {
             isShowingSideline = false
