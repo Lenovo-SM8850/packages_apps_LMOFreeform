@@ -44,7 +44,6 @@ class AllAppActivity: ComponentActivity() {
     }
 
     private fun onClick(appInfo: AppInfo) {
-        SidebarAppLauncher.open(this, appInfo)
-        finish()
+        if (SidebarAppLauncher.open(this, appInfo)) finish()
     }
 }

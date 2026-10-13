@@ -186,7 +186,7 @@ class SidebarView(
                 SidebarTheme {
                     SidebarComposeView(
                         viewModel = viewModel,
-                        launchApp = { launchAppInFreeform(it) },
+                        launchApp = { launchAppInFloatingWindow(it) },
                         closeSidebar = { removeView() },
                         modifier = Modifier.fillMaxHeight(),
                     )
@@ -224,9 +224,8 @@ class SidebarView(
         }
     }
 
-    private fun launchAppInFreeform(appInfo: AppInfo) {
-        SidebarAppLauncher.open(context, appInfo)
-        removeView()
+    private fun launchAppInFloatingWindow(appInfo: AppInfo) {
+        if (SidebarAppLauncher.open(context, appInfo)) removeView()
     }
 
     @SuppressLint("ClickableViewAccessibility")
