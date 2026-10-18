@@ -61,7 +61,6 @@ fun SidebarCustomizationSettingsPage(
     var autoHideHandle by remember {
         mutableStateOf(sharedPrefs.getBoolean(SidebarService.SIDEBAR_AUTO_HIDE_HANDLE, false))
     }
-    var hideOnGameSpace by remember { mutableStateOf(sharedPrefs.getBoolean("sidebar_hide_on_gamespace", false)) }
 
     fun update(block: SharedPreferences.Editor.() -> Unit) {
         sharedPrefs.edit().apply(block).apply()
@@ -262,28 +261,6 @@ fun SidebarCustomizationSettingsPage(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Switch(
-                                    checked = hideOnGameSpace,
-                                    onCheckedChange = {
-                                        hideOnGameSpace = it
-                                        update { putBoolean("sidebar_hide_on_gamespace", it) }
-                                    },
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(stringResource(R.string.sidebar_hide_on_gamespace_title))
-                                    Text(
-                                        text = stringResource(R.string.sidebar_hide_on_gamespace_summary),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -303,7 +280,6 @@ fun SidebarCustomizationSettingsPage(
                             showShadow = true
                             tapToOpen = false
                             swipeToOpen = true
-                            hideOnGameSpace = false
                             autoHideHandle = false
                             update {
                                 putFloat("slider_transparency", transparency); putInt("slider_length", sliderLength)
@@ -315,7 +291,6 @@ fun SidebarCustomizationSettingsPage(
                                 putBoolean("sidebar_show_shadow", showShadow)
                                 putBoolean("sidebar_tap_to_open", tapToOpen)
                                 putBoolean("sidebar_swipe_to_open", swipeToOpen)
-                                putBoolean("sidebar_hide_on_gamespace", hideOnGameSpace)
                                 putBoolean(SidebarService.SIDEBAR_AUTO_HIDE_HANDLE, autoHideHandle)
                             }
                         },

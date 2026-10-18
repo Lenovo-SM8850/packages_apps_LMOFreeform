@@ -1,6 +1,7 @@
 package com.libremobileos.sidebar.service
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.IActivityManager
 import android.app.Service
 import android.app.UserSwitchObserver
@@ -63,25 +64,18 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private val userSwitchObserver = object : UserSwitchObserver() {
         override fun onUserSwitchComplete(newUserId: Int) {
-            logger.d("onUserSwitchComplete($userId)")
-            if (!showSideline) return
-            if (newUserId != userId) {
-                removeView()
-            } else {
-                showView()
-            }
+            logger.d("onUserSwitchComplete($newUserId)")
+            // This comes in on a binder thread.
+            handler.post { updateSidebarVisibility() }
         }
     }
 
-    private var isGameSpaceActive = false
-    private val gameSpaceObserver = object : ContentObserver(handler) {
+    private var sidebarHiddenByGameSpace = false
+
+    // Game Space owns the effective sidebar visibility setting.
+    private val sidebarHiddenObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
-            val active = readGameSpaceActive()
-            if (isGameSpaceActive != active) {
-                logger.d("gameSpaceObserver: active=$active")
-                isGameSpaceActive = active
-                updateSidebarVisibility()
-            }
+            updateGameSpaceSidebarHidden()
         }
     }
 
@@ -119,8 +113,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         const val SIDEBAR_TAP_TO_OPEN = "sidebar_tap_to_open"
         const val SIDEBAR_SWIPE_TO_OPEN = "sidebar_swipe_to_open"
         const val SIDEBAR_AUTO_HIDE_HANDLE = "sidebar_auto_hide_handle"
-        const val SIDEBAR_HIDE_ON_GAMESPACE = "sidebar_hide_on_gamespace"
-        private const val GAMING_MODE_ACTIVE = "ax_gaming_mode_active"
+        private const val GAMESPACE_SIDEBAR_HIDDEN = "gamespace_sidebar_hidden"
 
         //是否展示侧边条
         const val SIDELINE = "sideline"
@@ -165,15 +158,12 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         isShowingSidebar = false
         showSideline = sharedPrefs.getBoolean(SIDELINE, false)
         logger.d("screenWidth=$screenWidth screenHeight=$screenHeight showSideline=$showSideline")
-        isGameSpaceActive = readGameSpaceActive()
         contentResolver.registerContentObserver(
-            Settings.Secure.getUriFor(GAMING_MODE_ACTIVE),
-            false,
-            gameSpaceObserver,
-            UserHandle.USER_ALL
-        )
+            Settings.Secure.getUriFor(GAMESPACE_SIDEBAR_HIDDEN), false, sidebarHiddenObserver,
+            userId)
+        sidebarHiddenByGameSpace = readGameSpaceSidebarHidden()
         handleAction(intent)
-        if (showSideline) showView()
+        updateSidebarVisibility()
         return START_STICKY
     }
 
@@ -211,10 +201,11 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onDestroy() {
         super.onDestroy()
         if (!serviceStarted) return
-        handler.removeCallbacks(hideSidelineRunnable)
-        contentResolver.unregisterContentObserver(gameSpaceObserver)
+        handler.removeCallbacksAndMessages(null)
+        contentResolver.unregisterContentObserver(sidebarHiddenObserver)
         sharedPrefs.unregisterOnSharedPreferenceChangeListener(this)
         iActivityManager.unregisterUserSwitchObserver(userSwitchObserver)
+        serviceStarted = false
         removeView()
         viewModel.unregisterCallbacks()
         viewModel.destroy()
@@ -224,11 +215,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         when (key) {
             SIDELINE -> {
                 showSideline = sharedPrefs.getBoolean(SIDELINE, false)
-                if (showSideline) {
-                    showView()
-                } else {
-                    removeView()
-                }
+                updateSidebarVisibility()
             }
             SLIDER_TRANSPARENCY -> {
                 if (isShowingSideline) {
@@ -247,9 +234,6 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 logger.d("Sidebar appearance setting changed: $key")
             }
             SIDEBAR_AUTO_HIDE_HANDLE -> showSidelineForInteraction()
-            SIDEBAR_HIDE_ON_GAMESPACE -> {
-                updateSidebarVisibility()
-            }
         }
     }
 
@@ -341,8 +325,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 logger.d("sidebar view removed")
                 sidebarView = null
                 isShowingSidebar = false
-                val hideOnGameSpace = sharedPrefs.getBoolean(SIDEBAR_HIDE_ON_GAMESPACE, false)
-                if (showSideline && !(isGameSpaceActive && hideOnGameSpace)) {
+                if (showSideline && !sidebarHiddenByGameSpace) {
                     showSidelineForInteraction()
                 }
             }
@@ -354,8 +337,8 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     @SuppressLint("ClickableViewAccessibility")
     private fun showView() {
         if (isShowingSideline) return
-        if (isGameSpaceActive && sharedPrefs.getBoolean(SIDEBAR_HIDE_ON_GAMESPACE, false)) {
-            logger.d("showView: GameSpace is active and hide toggle is on, skipping")
+        if (sidebarHiddenByGameSpace) {
+            logger.d("showView: Game Space requests sidebar hidden, skipping")
             return
         }
 
@@ -496,16 +479,26 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         isSidelineAutoHidden = false
     }
 
-    private fun readGameSpaceActive(): Boolean =
+    private fun readGameSpaceSidebarHidden() =
         Settings.Secure.getIntForUser(
-            contentResolver, GAMING_MODE_ACTIVE, 0, UserHandle.USER_CURRENT
-        ) == 1
+            contentResolver, GAMESPACE_SIDEBAR_HIDDEN, 0, userId) == 1
+
+    private fun updateGameSpaceSidebarHidden() {
+        val hidden = readGameSpaceSidebarHidden()
+        if (hidden == sidebarHiddenByGameSpace) return
+        logger.d("updateGameSpaceSidebarHidden: $hidden")
+        sidebarHiddenByGameSpace = hidden
+        updateSidebarVisibility()
+    }
+
+    private fun shouldShowSideline(): Boolean =
+        serviceStarted && showSideline && !sidebarHiddenByGameSpace &&
+            ActivityManager.getCurrentUser() == userId
 
     private fun updateSidebarVisibility() {
-        val shouldHide =
-            isGameSpaceActive && sharedPrefs.getBoolean(SIDEBAR_HIDE_ON_GAMESPACE, false)
-        logger.d("updateSidebarVisibility: showSideline=$showSideline shouldHide=$shouldHide")
-        if (showSideline && !shouldHide) {
+        val shouldShow = shouldShowSideline()
+        logger.d("updateSidebarVisibility: showSideline=$showSideline shouldShow=$shouldShow")
+        if (shouldShow) {
             showView()
         } else {
             removeView()
