@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -23,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -34,11 +38,13 @@ import com.libremobileos.sidebar.R
 import com.libremobileos.sidebar.app.SidebarApplication
 import com.libremobileos.sidebar.bean.AppInfo
 import com.libremobileos.sidebar.room.SmartClipboardEntity
+import kotlin.math.roundToInt
 
 @Composable
 fun SidebarComposeView(
     viewModel: ServiceViewModel,
     launchApp: (AppInfo) -> Unit,
+    dragApp: (AppInfo, Int, android.graphics.Rect) -> Unit,
     closeSidebar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -76,7 +82,7 @@ fun SidebarComposeView(
         modifier = modifier.width(panelWidth.dp),
     ) {
         items(allItems) { item ->
-            SidebarItemView(item, iconSize, iconPadding, viewModel, launchApp, closeSidebar)
+            SidebarItemView(item, iconSize, iconPadding, viewModel, launchApp, dragApp, closeSidebar)
         }
         if (smartClipboardEnabled) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -129,6 +135,7 @@ private fun SidebarItemView(
     iconPadding: Int,
     viewModel: ServiceViewModel,
     launchApp: (AppInfo) -> Unit,
+    dragApp: (AppInfo, Int, android.graphics.Rect) -> Unit,
     closeSidebar: () -> Unit
 ) {
     Box(
@@ -151,14 +158,26 @@ private fun SidebarItemView(
                 )
             }
             is SidebarItem.App -> {
+                val host = LocalView.current
+                var dragBounds by remember { mutableStateOf(android.graphics.Rect()) }
+                val iconSizePx = with(LocalDensity.current) { iconSize.dp.roundToPx() }
                 Image(
                     painter = rememberDrawablePainter(item.appInfo.icon),
                     contentDescription = item.appInfo.label,
                     modifier = Modifier
                         .size(iconSize.dp)
-                        .clickable {
-                            launchApp(item.appInfo)
+                        .onGloballyPositioned { coordinates ->
+                            val position = IntArray(2)
+                            host.getLocationOnScreen(position)
+                            val bounds = coordinates.boundsInRoot()
+                            dragBounds = android.graphics.Rect(
+                                position[0] + bounds.left.roundToInt(), position[1] + bounds.top.roundToInt(),
+                                position[0] + bounds.right.roundToInt(), position[1] + bounds.bottom.roundToInt())
                         }
+                        .combinedClickable(
+                            onLongClick = { dragApp(item.appInfo, iconSizePx, dragBounds) },
+                            onClick = { launchApp(item.appInfo) }
+                        )
                 )
             }
             is SidebarItem.Settings -> {
