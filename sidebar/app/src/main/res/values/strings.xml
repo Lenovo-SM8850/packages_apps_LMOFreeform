@@ -4,7 +4,7 @@
     <!--SettingsFragment-->
     <string name="enable_sideline">Use Sidebar</string>
     <string name="sidebar_label">Sidebar</string>
-    <string name="sidebar_summary">Quickly open apps in a floating window</string>
+    <string name="sidebar_summary">Quickly open your favorite apps from the edge of the screen</string>
     <string name="sidebar_app_setting_label">Pinned apps</string>
     <string name="sidebar_settings_description">Open sidebar settings</string>
     <string name="sidebar_all_apps_description">All apps</string>

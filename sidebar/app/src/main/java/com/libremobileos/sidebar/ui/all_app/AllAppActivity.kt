@@ -107,7 +107,10 @@ class AllAppActivity: ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun onClick(appInfo: AppInfo) {
-        if (SidebarAppLauncher.open(this, appInfo)) finish()
+    private fun onClick(appInfo: AppInfo, onFailure: () -> Unit) {
+        SidebarAppLauncher.open(this, appInfo, displayId,
+            isAbandoned = { isFinishing || isDestroyed }) { handled ->
+            if (handled) finish() else onFailure()
+        }
     }
 }

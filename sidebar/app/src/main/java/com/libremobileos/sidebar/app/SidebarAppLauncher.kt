@@ -4,13 +4,16 @@
  */
 package com.libremobileos.sidebar.app
 
+import android.app.Activity
 import android.app.ActivityOptions
 import android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.UserHandle
 import android.widget.Toast
+import com.android.wm.shell.shared.sidebar.SidebarLaunchPolicy
 import com.libremobileos.sidebar.R
 import com.libremobileos.sidebar.bean.AppInfo
 import com.libremobileos.sidebar.ui.all_app.AllAppActivity
@@ -20,12 +23,42 @@ import com.libremobileos.sidebar.utils.canLaunchInFloatingWindow
 internal object SidebarAppLauncher {
     private val logger = Logger("SidebarAppLauncher")
 
-    /** Returns false when the app cannot open in a floating window. */
-    fun open(context: Context, app: AppInfo): Boolean {
-        val componentName = ComponentName(app.packageName, app.activityName)
+    /**
+     * Opens a tapped app the way Shell's state asks for: fullscreen over Home, handled by Shell for
+     * a pending split selection, floating otherwise. [onResult] gets false when nothing was opened.
+     */
+    fun open(
+        context: Context,
+        app: AppInfo,
+        displayId: Int,
+        isAbandoned: () -> Boolean,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val component = ComponentName(app.packageName, app.activityName)
         // The app drawer is a fullscreen sheet of its own, not a floating window.
-        val drawer = componentName == ComponentName(context, AllAppActivity::class.java)
-        if (!drawer && !context.canLaunchInFloatingWindow(componentName, app.userId)) {
+        if (component == ComponentName(context, AllAppActivity::class.java)) {
+            onResult(launch(context, app, fullscreen = true))
+            return
+        }
+        // Shell also knows overview visibility, which a HOME activity type alone cannot distinguish.
+        val query = Intent(SidebarLaunchPolicy.ACTION_QUERY_HOME).setPackage("com.android.systemui")
+            .putExtra(SidebarLaunchPolicy.EXTRA_DISPLAY_ID, displayId)
+            .putExtra(Intent.EXTRA_INTENT, Intent.makeMainActivity(component))
+            .putExtra(Intent.EXTRA_USER, UserHandle.of(app.userId))
+        context.sendOrderedBroadcastAsUser(query, UserHandle.SYSTEM,
+            android.Manifest.permission.INTERNAL_SYSTEM_WINDOW,
+            object : BroadcastReceiver() {
+                override fun onReceive(receiverContext: Context, intent: Intent) {
+                    if (isAbandoned()) return
+                    onResult(resultCode == Activity.RESULT_FIRST_USER ||
+                            launch(context, app, resultCode == Activity.RESULT_OK))
+                }
+            }, null, Activity.RESULT_CANCELED, null, null)
+    }
+
+    private fun launch(context: Context, app: AppInfo, fullscreen: Boolean): Boolean {
+        val componentName = ComponentName(app.packageName, app.activityName)
+        if (!fullscreen && !context.canLaunchInFloatingWindow(componentName, app.userId)) {
             Toast.makeText(context, R.string.floating_window_unavailable, Toast.LENGTH_SHORT).show()
             return false
         }
@@ -35,14 +68,13 @@ internal object SidebarAppLauncher {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         val options = ActivityOptions.makeBasic().apply {
-            setLaunchFloatingWindow(!drawer)
-            if (drawer) setLaunchWindowingMode(WINDOWING_MODE_FULLSCREEN)
+            setLaunchFloatingWindow(!fullscreen)
+            if (fullscreen) setLaunchWindowingMode(WINDOWING_MODE_FULLSCREEN)
         }
-        runCatching {
+        return runCatching {
             context.startActivityAsUser(intent, options.toBundle(), UserHandle.of(app.userId))
         }.onFailure {
             logger.e("startApp failed", it)
-        }
-        return true
+        }.isSuccess
     }
 }

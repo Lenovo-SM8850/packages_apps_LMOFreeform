@@ -293,7 +293,8 @@ class SidebarView(
     }
 
     private fun launchAppInFloatingWindow(appInfo: AppInfo) {
-        if (SidebarAppLauncher.open(context, appInfo)) removeView()
+        SidebarAppLauncher.open(context, appInfo, composeView.display?.displayId ?: context.displayId,
+            isAbandoned = { isRemoved }) { handled -> if (handled) removeView() }
     }
 
     private fun startAppDrag(appInfo: AppInfo, iconSize: Int, sourceBounds: Rect) {
