@@ -17,7 +17,7 @@ class SmartClipboardJanitor(
     private val clipboardDir: File,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend fun sweep() {
+    suspend fun sweep() = ClipboardPersistence.withOwnership {
         val now = clock()
         val retentionMs = retentionMs(prefs)
         if (retentionMs > 0) {
@@ -27,7 +27,12 @@ class SmartClipboardJanitor(
         repository.trimPinnedHistory(MAX_PINNED_ITEMS).forEach { deleteFile(it) }
         val active = repository.getAllImagePaths().toSet()
         clipboardDir.listFiles()?.forEach { file ->
-            if (file.absolutePath !in active) {
+            if (file.isFile && file.absolutePath !in active) {
+                runCatching { file.delete() }
+            }
+        }
+        File(clipboardDir, ".pending").listFiles()?.forEach { file ->
+            if (file.isFile && !ClipboardPersistence.isActiveStagingFile(file)) {
                 runCatching { file.delete() }
             }
         }
