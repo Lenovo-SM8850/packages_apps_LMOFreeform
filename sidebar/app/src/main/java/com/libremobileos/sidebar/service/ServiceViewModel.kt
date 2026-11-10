@@ -48,16 +48,22 @@ import com.libremobileos.sidebar.utils.getBadgedIcon
 import com.libremobileos.sidebar.utils.getInfo
 import com.libremobileos.sidebar.utils.isResizeableActivity
 import com.libremobileos.sidebar.utils.isSidebarUserAllowed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -572,21 +578,27 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
     fun deleteSmartClipboardItem(item: SmartClipboardEntity) {
         clipboardScope.launch {
-            repository.deleteSmartClipboardItem(item.id)
-            item.imagePath?.let { clipboardRepository.deleteFile(it) }
+            ClipboardPersistence.withOwnership {
+                repository.deleteSmartClipboardItem(item.id)
+                item.imagePath?.let { clipboardRepository.deleteFile(it) }
+            }
         }
     }
 
     fun clearUnpinnedSmartClipboard() {
         clipboardScope.launch {
-            clipboardRepository.clearUnpinned()
+            ClipboardPersistence.withOwnership {
+                clipboardRepository.clearUnpinned()
+            }
         }
     }
 
     fun toggleSmartClipboardItemPinned(item: SmartClipboardEntity) {
         clipboardScope.launch {
-            repository.setSmartClipboardItemPinned(item.id, !item.isPinned)
-            janitor.schedule()
+            ClipboardPersistence.withOwnership {
+                repository.setSmartClipboardItemPinned(item.id, !item.isPinned)
+                janitor.schedule()
+            }
         }
     }
 
@@ -618,7 +630,9 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         val path = item.imagePath ?: return
         if (File(path).exists()) return
         clipboardScope.launch {
-            repository.deleteSmartClipboardItem(item.id)
+            ClipboardPersistence.withOwnership {
+                repository.deleteSmartClipboardItem(item.id)
+            }
         }
     }
 
@@ -737,42 +751,38 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
     private suspend fun storePrimaryClip(clipData: ClipData): Int {
         val now = System.currentTimeMillis()
-        val contentUris = extractContentUris(clipData)
-        var savedCount = 0
-
-        if (contentUris.isNotEmpty()) {
-            for (uri in contentUris) {
-                val persistedContent = persistContent(uri, clipData) ?: continue
-                val entity = SmartClipboardEntity(
-                    type = persistedContent.type,
-                    text = null,
-                    fileName = persistedContent.fileName,
-                    imagePath = persistedContent.path,
-                    mimeType = persistedContent.mimeType,
-                    contentHash = persistedContent.contentHash,
-                    createdAt = now
-                )
-                saveSmartClipboardItem(entity) {
-                    clipboardRepository.deleteFile(persistedContent.path)
+        val uris = extractContentUris(clipData)
+        if (uris.isNotEmpty()) {
+            // Only content copies wait for each other; a stuck provider must not hold up text clips.
+            val savedCount = ClipboardPersistence.withCapture {
+                var saved = 0
+                try {
+                    for (uri in uris) {
+                        if (persistContent(uri, clipData, now)) saved++
+                    }
+                } finally {
+                    if (saved > 0) {
+                        withContext(NonCancellable) {
+                            ClipboardPersistence.withOwnership { janitor.schedule() }
+                        }
+                    }
                 }
-                savedCount++
+                saved
             }
-            if (savedCount > 0) {
-                janitor.schedule()
-                return savedCount
-            }
+            if (savedCount > 0) return savedCount
         }
 
         val text = buildClipboardText(clipData)?.takeIf { it.isNotBlank() } ?: return 0
-        saveSmartClipboardItem(
-            SmartClipboardEntity(
-                type = SmartClipboardEntity.TYPE_TEXT,
-                text = text,
-                contentHash = digest(text.toByteArray()),
-                createdAt = now
-            )
+        val item = SmartClipboardEntity(
+            type = SmartClipboardEntity.TYPE_TEXT,
+            text = text,
+            contentHash = digest(text.toByteArray()),
+            createdAt = now
         )
-        janitor.schedule()
+        ClipboardPersistence.withOwnership {
+            saveSmartClipboardItem(item)
+            janitor.schedule()
+        }
         return 1
     }
 
@@ -780,18 +790,19 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         item: SmartClipboardEntity,
         onDuplicate: (() -> Unit)? = null
     ) {
-        if (repository.countByHash(item.contentHash) > 0) {
-            repository.bumpTimestampByHash(item.contentHash, item.createdAt)
-            onDuplicate?.invoke()
-            return
+        val removedPaths = repository.clipboardTransaction {
+            if (repository.countByHash(item.contentHash) > 0) {
+                repository.bumpTimestampByHash(item.contentHash, item.createdAt)
+                null
+            } else {
+                repository.insertSmartClipboardItem(item)
+                repository.trimSmartClipboardHistory(SmartClipboardJanitor.MAX_UNPINNED_ITEMS) +
+                    repository.trimPinnedHistory(SmartClipboardJanitor.MAX_PINNED_ITEMS)
+            }
         }
-        repository.insertSmartClipboardItem(item)
-        repository.trimSmartClipboardHistory(SmartClipboardJanitor.MAX_UNPINNED_ITEMS).forEach {
-            clipboardRepository.deleteFile(it)
-        }
-        repository.trimPinnedHistory(SmartClipboardJanitor.MAX_PINNED_ITEMS).forEach {
-            clipboardRepository.deleteFile(it)
-        }
+        // Delete files only after the row transaction commits successfully.
+        if (removedPaths == null) onDuplicate?.invoke()
+        else removedPaths.forEach { clipboardRepository.deleteFile(it) }
     }
 
     private fun buildClipboardText(clipData: ClipData): String? {
@@ -815,7 +826,9 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         return uris
     }
 
-    private suspend fun persistContent(uri: Uri, clipData: ClipData): PersistedContent? {
+    private suspend fun persistContent(uri: Uri, clipData: ClipData, createdAt: Long): Boolean {
+        val captureContext = currentCoroutineContext()
+        captureContext.ensureActive()
         var mimeType = appContext.contentResolver.getType(uri)
         if (mimeType == null) {
             clipData.description?.let { desc ->
@@ -828,7 +841,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
         if (mimeType == "*/*") {
             logger.w("unknown mime type, skipping unsafe content")
-            return null
+            return false
         }
 
         val isAllowedMime =
@@ -838,7 +851,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
         if (!isAllowedMime) {
             logger.w("unsupported mime type: $mimeType")
-            return null
+            return false
         }
 
         val isImage = mimeType.startsWith("image/")
@@ -851,6 +864,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
 
         var fileName: String? = null
         var declaredSize: Long? = null
+        captureContext.ensureActive()
         runCatching {
             appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
@@ -867,6 +881,7 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
             }
         }
         if (declaredSize == null) {
+            captureContext.ensureActive()
             runCatching {
                 appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
                     if (afd.length >= 0) declaredSize = afd.length
@@ -878,47 +893,75 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
                 throw IllegalArgumentException("FILE_TOO_LARGE")
             }
             if (size > smartClipboardDir.usableSpace) {
-                return null
+                return false
             }
         }
 
-        val file = File(smartClipboardDir, "clip_${uuid}_${System.currentTimeMillis()}.$extension")
+        val stagingDir = File(smartClipboardDir, ".pending").apply { mkdirs() }
+        val file = File(stagingDir, "clip_${uuid}_${System.currentTimeMillis()}.$extension")
+        val published = File(smartClipboardDir, file.name)
         val digest = MessageDigest.getInstance("SHA-256")
-        runCatching {
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(file).use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var totalBytes = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count <= 0) break
+        return ClipboardPersistence.withStagingFile(file) {
+            val copied = runCatching {
+                captureContext.ensureActive()
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(file).use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var totalBytes = 0L
+                        while (true) {
+                            captureContext.ensureActive()
+                            val count = input.read(buffer)
+                            if (count <= 0) break
 
-                        totalBytes += count
-                        if (totalBytes > MAX_CLIPBOARD_FILE_SIZE) {
-                            logger.w("clipboard too large, skipping")
-                            throw IllegalArgumentException("FILE_TOO_LARGE")
+                            totalBytes += count
+                            if (totalBytes > MAX_CLIPBOARD_FILE_SIZE) {
+                                logger.w("clipboard too large, skipping")
+                                throw IllegalArgumentException("FILE_TOO_LARGE")
+                            }
+
+                            output.write(buffer, 0, count)
+                            digest.update(buffer, 0, count)
                         }
-
-                        output.write(buffer, 0, count)
-                        digest.update(buffer, 0, count)
                     }
-                }
-            } ?: return null
-            return PersistedContent(
+                } != null
+            }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                logger.e("failed to persist clipboard content", e)
+                if (e is IllegalArgumentException && e.message == "FILE_TOO_LARGE") throw e
+                false
+            }
+            if (!copied) return@withStagingFile false
+
+            val item = SmartClipboardEntity(
                 type = type,
                 fileName = fileName,
-                path = file.absolutePath,
+                imagePath = published.absolutePath,
                 mimeType = mimeType,
-                contentHash = hexDigest(digest.digest())
+                contentHash = hexDigest(digest.digest()),
+                createdAt = createdAt
             )
-        }.onFailure { e ->
-            logger.e("failed to persist clipboard content", e)
-            clipboardRepository.deleteFile(file.absolutePath)
-            if (e is IllegalArgumentException && e.message == "FILE_TOO_LARGE") {
-                throw e
+            ClipboardPersistence.withOwnership {
+                captureContext.ensureActive()
+                runCatching {
+                    check(file.renameTo(published)) { "Unable to publish clipboard file" }
+                }.getOrElse { e ->
+                    logger.e("failed to persist clipboard content", e)
+                    return@withOwnership false
+                }
+                // Complete publication once the file has been moved into the live directory.
+                withContext(NonCancellable) {
+                    try {
+                        saveSmartClipboardItem(item) {
+                            clipboardRepository.deleteFile(published.absolutePath)
+                        }
+                    } catch (e: Exception) {
+                        clipboardRepository.deleteFile(published.absolutePath)
+                        throw e
+                    }
+                }
+                true
             }
         }
-        return null
     }
 
     private suspend fun trimUnusedCachedImages() {
@@ -971,12 +1014,32 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
             userId
         )
     }
+}
 
-    private data class PersistedContent(
-        val type: String,
-        val fileName: String?,
-        val path: String,
-        val mimeType: String,
-        val contentHash: String
-    )
+/** One owner for clipboard publication, retention and orphan collection in this process. */
+internal object ClipboardPersistence {
+    private val mutex = Mutex()
+    private val captureMutex = Mutex()
+    private val activeStagingFiles = mutableSetOf<File>()
+
+    suspend fun <T> withOwnership(block: suspend () -> T): T = mutex.withLock { block() }
+
+    suspend fun <T> withCapture(block: suspend () -> T): T = captureMutex.withLock { block() }
+
+    suspend fun <T> withStagingFile(file: File, block: suspend () -> T): T {
+        withOwnership { activeStagingFiles.add(file) }
+        try {
+            return block()
+        } finally {
+            withContext(NonCancellable) {
+                withOwnership {
+                    runCatching { file.delete() }
+                    activeStagingFiles.remove(file)
+                }
+            }
+        }
+    }
+
+    // Called by the janitor while it holds ownership.
+    fun isActiveStagingFile(file: File): Boolean = file in activeStagingFiles
 }
