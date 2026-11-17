@@ -4,8 +4,11 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -82,7 +85,8 @@ class SidebarView(
         private const val OFFSET_X = 90
         // Match the system volume controls' backdrop blur.
         private const val DRAWER_BLUR_DP = 34
-        private const val SHADOW_ELEVATION_DP = 8
+        private const val SHADOW_RADIUS_DP = 8
+        private const val SHADOW_ALPHA = 61
         private const val SHADOW_PADDING_DP = 12
         private const val TAG = "SidebarView"
     }
@@ -145,6 +149,8 @@ class SidebarView(
                     setBlurRadius((DRAWER_BLUR_DP * resources.displayMetrics.density).roundToInt())
                 }
                 invalidateOutline()
+                // The parent draws the shadow around this outline.
+                (parent as? View)?.invalidate()
             }
 
             private fun updatePanelTint(blurEnabled: Boolean) {
@@ -208,9 +214,32 @@ class SidebarView(
                 }
             }
             clipToOutline = true
-            if (showShadow) elevation = SHADOW_ELEVATION_DP * density
         }
-        windowView = FrameLayout(context).apply {
+        // An elevation shadow assumes an opaque panel and shows through the translucent one, so draw
+        // it outside the outline only.
+        val shadowColor = Color.argb(SHADOW_ALPHA, 0, 0, 0)
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = shadowColor
+            setShadowLayer(SHADOW_RADIUS_DP * density, 0f, 0f, shadowColor)
+        }
+        val panelPath = Path()
+        windowView = object : FrameLayout(context) {
+            override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+                if (showShadow) {
+                    panelPath.rewind()
+                    panelPath.addRoundRect(
+                        child.left.toFloat(), child.top.toFloat(),
+                        child.right.toFloat(), child.bottom.toFloat(),
+                        cornerRadius, cornerRadius, Path.Direction.CW,
+                    )
+                    canvas.save()
+                    canvas.clipOutPath(panelPath)
+                    canvas.drawPath(panelPath, shadowPaint)
+                    canvas.restore()
+                }
+                return super.drawChild(canvas, child, drawingTime)
+            }
+        }.apply {
             setViewTreeLifecycleOwner(this@SidebarView)
             setViewTreeSavedStateRegistryOwner(this@SidebarView)
             // Leave room for the rounded panel's shadow inside the overlay surface.
