@@ -49,6 +49,4 @@
     <string name="sidebar_tap_to_open_summary">Deschideți sertarul cu bară laterală atunci când cursorul este apăsat</string>
     <string name="sidebar_swipe_to_open_title">Deschide sertarul la glisare</string>
     <string name="sidebar_swipe_to_open_summary">Deschideți sertarul cu bară laterală atunci când glisorul este glisat orizontal</string>
-    <string name="sidebar_hide_on_gamespace_title">Ascunde când GameSpace este activ</string>
-    <string name="sidebar_hide_on_gamespace_summary">Ascunde automat glisorul barei laterale atunci când un joc rulează cu GameSpace</string>
 </resources>

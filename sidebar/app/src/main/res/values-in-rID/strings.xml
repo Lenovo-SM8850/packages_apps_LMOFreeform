@@ -47,6 +47,4 @@
     <string name="sidebar_tap_to_open_summary">Buka bilah sisi laci ketika bilah geser diketuk</string>
     <string name="sidebar_swipe_to_open_title">Geser untuk membuka laci</string>
     <string name="sidebar_swipe_to_open_summary">Buka panel samping dengan menggeser bilah geser secara horizontal</string>
-    <string name="sidebar_hide_on_gamespace_title">Sembunyikan ketika GameSpace aktif</string>
-    <string name="sidebar_hide_on_gamespace_summary">Sembunyikan bilah sisi otomatis ketika permainan berjalan dengan GameSpace</string>
 </resources>

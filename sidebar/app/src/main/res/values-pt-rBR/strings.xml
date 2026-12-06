@@ -48,6 +48,4 @@
     <string name="sidebar_tap_to_open_summary">Abra o painel lateral quando o controle deslizante for tocado</string>
     <string name="sidebar_swipe_to_open_title">Abrir menu lateral ao deslizar</string>
     <string name="sidebar_swipe_to_open_summary">Abra o painel lateral quando o controle deslizante for deslizado horizontalmente</string>
-    <string name="sidebar_hide_on_gamespace_title">Ocultar quando o GameSpace estiver ativo</string>
-    <string name="sidebar_hide_on_gamespace_summary">Ocultar automaticamente o controle deslizante da barra lateral quando um jogo estiver em execução com o GameSpace</string>
 </resources>
