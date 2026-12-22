@@ -5,13 +5,17 @@ import android.app.ActivityManager
 import android.app.IActivityManager
 import android.app.Service
 import android.app.UserSwitchObserver
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.os.Binder
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.ServiceManager
@@ -19,11 +23,13 @@ import android.os.UserHandle
 import android.provider.Settings
 import android.view.DragEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.os.Looper
 import androidx.appcompat.content.res.AppCompatResources
 import com.android.internal.policy.SystemBarUtils
+import com.android.wm.shell.shared.sidebar.SidebarLaunchPolicy
 import com.libremobileos.sidebar.R
 import com.libremobileos.sidebar.app.SidebarApplication
 import com.libremobileos.sidebar.utils.Logger
@@ -61,6 +67,26 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     private var sidebarView: SidebarView? = null
+
+    // Shell keeps its own edge handles clear of the sideline, and drops the area if we die.
+    private val sidelineOwner = Binder()
+    private var reportedSidelineBounds: Rect? = null
+    private var isMovingSideline = false
+    private val sidelineBoundsListener = ViewTreeObserver.OnPreDrawListener {
+        // Report resting positions only, not the frames of a drag or of the slide animation.
+        if (!isMovingSideline && !isShowingSidebar && sideLineView.translationX == 0f) {
+            val location = IntArray(2).also { sideLineView.getLocationOnScreen(it) }
+            reportSidelineBounds(Rect(location[0], location[1],
+                location[0] + sideLineView.width, location[1] + sideLineView.height))
+        }
+        true
+    }
+
+    private val sidelineRequestReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            sendSidelineBounds()
+        }
+    }
 
     private val userSwitchObserver = object : UserSwitchObserver() {
         override fun onUserSwitchComplete(newUserId: Int) {
@@ -150,6 +176,8 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sharedPrefs = application.applicationContext.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
         sharedPrefs.registerOnSharedPreferenceChangeListener(this)
         iActivityManager.registerUserSwitchObserver(userSwitchObserver, TAG)
+        registerReceiver(sidelineRequestReceiver, IntentFilter(SidebarLaunchPolicy.ACTION_REQUEST_EDGE),
+            android.Manifest.permission.INTERNAL_SYSTEM_WINDOW, null, Context.RECEIVER_EXPORTED)
 
         configureSidelineDragListener()
         viewModel.registerClipboardCallbacks()
@@ -206,6 +234,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sharedPrefs.unregisterOnSharedPreferenceChangeListener(this)
         iActivityManager.unregisterUserSwitchObserver(userSwitchObserver)
         serviceStarted = false
+        unregisterReceiver(sidelineRequestReceiver)
         removeView()
         viewModel.unregisterCallbacks()
         viewModel.destroy()
@@ -256,6 +285,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     override fun beginMoveSideline() {
         logger.d("beginMoveSideline")
+        isMovingSideline = true
         layoutParams.apply {
             width = SIDELINE_MOVE_WIDTH
         }
@@ -280,6 +310,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     override fun endMoveSideline() {
         logger.d("endMoveSideline")
+        isMovingSideline = false
         layoutParams.apply {
             width = SIDELINE_WIDTH
             y = constrainY(y)
@@ -451,12 +482,34 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sideLineView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
                 view.setOnDragListener(listener)
+                isMovingSideline = false
+                view.viewTreeObserver.addOnPreDrawListener(sidelineBoundsListener)
             }
 
             override fun onViewDetachedFromWindow(view: View) {
                 view.setOnDragListener(null)
+                view.viewTreeObserver.removeOnPreDrawListener(sidelineBoundsListener)
+                reportSidelineBounds(null)
             }
         })
+    }
+
+    private fun reportSidelineBounds(bounds: Rect?) {
+        if (bounds == reportedSidelineBounds) return
+        reportedSidelineBounds = bounds
+        sendSidelineBounds()
+    }
+
+    private fun sendSidelineBounds() {
+        val extras = Bundle().apply {
+            putBinder(SidebarLaunchPolicy.EXTRA_EDGE_OWNER, sidelineOwner)
+            putParcelable(SidebarLaunchPolicy.EXTRA_EDGE_BOUNDS, reportedSidelineBounds)
+        }
+        sendBroadcastAsUser(
+            Intent(SidebarLaunchPolicy.ACTION_EDGE_CHANGED)
+                .setPackage("com.android.systemui")
+                .putExtras(extras),
+            UserHandle.SYSTEM, android.Manifest.permission.INTERNAL_SYSTEM_WINDOW)
     }
 
     private fun removeView() {
@@ -507,6 +560,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private fun animateHideSideline() {
         logger.d("animateHideSideline")
+        reportSidelineBounds(null)
         sideLineView.animate().cancel()
         sideLineView.animate().translationX(sidelinePositionX * 1.0f * SIDELINE_WIDTH).setDuration(300).start()
     }
@@ -527,6 +581,8 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             .alpha(transparency)
             .setDuration(if (isSidelineAutoHidden) 150 else 300)
             .start()
+        // A bar that never left its place moves no frame, yet still has to report again.
+        sideLineView.invalidate()
         isSidelineAutoHidden = false
         if (sharedPrefs.getBoolean(SIDEBAR_AUTO_HIDE_HANDLE, false)) {
             handler.postDelayed(hideSidelineRunnable, SIDELINE_AUTO_HIDE_DELAY_MS)
