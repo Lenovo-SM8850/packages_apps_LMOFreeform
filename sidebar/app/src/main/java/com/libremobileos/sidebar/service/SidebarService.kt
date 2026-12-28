@@ -113,7 +113,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     companion object {
         private const val TAG = "SidebarService"
-        private const val SIDELINE_WIDTH = 100
+        const val DEFAULT_SIDELINE_WIDTH = 100
         //侧边条移动时的宽度
         private const val SIDELINE_MOVE_WIDTH = 200
         private const val DEFAULT_SIDELINE_HEIGHT = 200
@@ -129,6 +129,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         const val SLIDER_TRANSPARENCY = "slider_transparency"
         const val SLIDER_LENGTH = "slider_length"
+        const val SLIDER_WIDTH = "slider_width"
         const val SIDEBAR_COLUMNS = "sidebar_columns"
         const val SIDEBAR_ICON_SIZE = "sidebar_icon_size"
         const val SIDEBAR_ICON_PADDING = "sidebar_icon_padding"
@@ -252,8 +253,9 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     sideLineView.alpha = if (isSidelineAutoHidden) 0f else transparency
                 }
             }
-            SLIDER_LENGTH, SIDELINE_POSITION_X -> {
+            SLIDER_LENGTH, SLIDER_WIDTH, SIDELINE_POSITION_X -> {
                 if (isShowingSideline) {
+                    layoutParams.width = getSliderWidth()
                     layoutParams.height = getSliderLength()
                     updateSidelinePosition()
                     updateViewLayout()
@@ -312,16 +314,17 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         logger.d("endMoveSideline")
         isMovingSideline = false
         layoutParams.apply {
-            width = SIDELINE_WIDTH
+            width = getSliderWidth()
             y = constrainY(y)
         }
         updateViewLayout()
-        setIntSp(SIDELINE_POSITION_X, sidelinePositionX)
         if (isPortrait) {
             setIntSp(SIDELINE_POSITION_Y_PORTRAIT, layoutParams.y)
         } else {
             setIntSp(SIDELINE_POSITION_Y_LANDSCAPE, layoutParams.y)
         }
+        // A change of the side reads the height back, so it comes last.
+        setIntSp(SIDELINE_POSITION_X, sidelinePositionX)
     }
 
     override fun onSingleTapUp() {
@@ -348,6 +351,10 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private fun getSliderLength(): Int {
         return sharedPrefs.getInt(SLIDER_LENGTH, DEFAULT_SIDELINE_HEIGHT)
+    }
+
+    private fun getSliderWidth(): Int {
+        return sharedPrefs.getInt(SLIDER_WIDTH, DEFAULT_SIDELINE_WIDTH)
     }
 
     private fun createView() =
@@ -377,7 +384,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         layoutParams.apply {
             type = LayoutParams.TYPE_APPLICATION_OVERLAY
-            width = SIDELINE_WIDTH
+            width = getSliderWidth()
             height = getSliderLength()
             flags = LayoutParams.FLAG_NOT_FOCUSABLE or
                     LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -393,7 +400,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sideLineView.alpha = transparency
 
         sideLineView.setSystemGestureExclusionRects(
-            listOf(Rect(0, 0, SIDELINE_WIDTH, getSliderLength()))
+            listOf(Rect(0, 0, getSliderWidth(), getSliderLength()))
         )
 
         updateSidelinePosition()
@@ -562,7 +569,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         logger.d("animateHideSideline")
         reportSidelineBounds(null)
         sideLineView.animate().cancel()
-        sideLineView.animate().translationX(sidelinePositionX * 1.0f * SIDELINE_WIDTH).setDuration(300).start()
+        sideLineView.animate().translationX(sidelinePositionX * 1.0f * getSliderWidth()).setDuration(300).start()
     }
 
     private fun noteSidelineInteraction() {
