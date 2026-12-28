@@ -15,16 +15,16 @@
     <string name="sidebar_customization_title">Sidebar customization</string>
 
     <!-- Sections -->
-    <string name="sidebar_section_slider">Slider settings</string>
+    <string name="sidebar_section_slider">Handle settings</string>
     <string name="sidebar_section_layout">Layout settings</string>
     <string name="sidebar_section_visual">Visual effects</string>
     <string name="sidebar_section_miscellaneous">Miscellaneous</string>
 
     <!-- Slider settings -->
-    <string name="sidebar_transparency_value">Slider transparency: %1$.2f</string>
-    <string name="sidebar_length_value">Slider length: %1$d</string>
-    <string name="sidebar_width_value">Slider width: %1$d</string>
-    <string name="sidebar_position_label">Slider position</string>
+    <string name="sidebar_transparency_value">Handle opacity: %1$.2f</string>
+    <string name="sidebar_length_value">Handle length: %1$d</string>
+    <string name="sidebar_width_value">Handle width: %1$d</string>
+    <string name="sidebar_position_label">Handle position</string>
     <string name="sidebar_left">Left</string>
     <string name="sidebar_right">Right</string>
 
@@ -37,7 +37,7 @@
     <string name="sidebar_icon_padding_value">Icon padding: %1$d dp</string>
     <string name="sidebar_column_spacing_value">Column spacing: %1$d dp</string>
     <string name="sidebar_corner_radius_value">Corner radius: %1$d dp</string>
-    <string name="sidebar_bg_transparency_value">Background transparency: %1$.2f</string>
+    <string name="sidebar_bg_transparency_value">Background opacity: %1$.2f</string>
     <string name="sidebar_reset_defaults">Reset to defaults</string>
 
     <!-- Visual effects -->
@@ -45,14 +45,14 @@
 
     <!-- Miscellaneous -->
     <string name="sidebar_tap_to_open_title">Open drawer on tap</string>
-    <string name="sidebar_tap_to_open_summary">Open the sidebar drawer when the slider is tapped</string>
+    <string name="sidebar_tap_to_open_summary">Tap the handle to open Sidebar</string>
     <string name="sidebar_swipe_to_open_title">Open drawer on swipe</string>
-    <string name="sidebar_swipe_to_open_summary">Open the sidebar drawer when the slider is swiped horizontally</string>
+    <string name="sidebar_swipe_to_open_summary">Swipe the handle sideways to open Sidebar</string>
     <string name="sidebar_last_open_method_summary">To turn this off, turn on \"%1$s\" first</string>
     <string name="sidebar_auto_hide_handle_title">Auto-hide sidebar handle</string>
-    <string name="sidebar_auto_hide_handle_summary">Fade the handle after 5 seconds of inactivity. You can still swipe from its edge to open Sidebar.</string>
+    <string name="sidebar_auto_hide_handle_summary">Hide the handle after 5 seconds without use. You can still open Sidebar from the same spot.</string>
     <string name="sidebar_hide_on_gamespace_title">Hide when GameSpace is active</string>
-    <string name="sidebar_hide_on_gamespace_summary">Automatically hide the sidebar slider when a game is running with GameSpace</string>
+    <string name="sidebar_hide_on_gamespace_summary">Automatically hide the sidebar handle when a game is running with GameSpace</string>
 
     <!-- Smart Clipboard -->
     <string name="smart_clipboard_label">Smart Clipboard</string>
@@ -63,7 +63,7 @@
     <string name="smart_clipboard_expiration_1_hour">1 hour</string>
     <string name="smart_clipboard_expiration_1_day">1 day</string>
     <string name="smart_clipboard_expiration_1_week">1 week</string>
-    <string name="smart_clipboard_expiration_forever">Forever</string>
+    <string name="smart_clipboard_expiration_forever">No time limit</string>
     <string name="smart_clipboard_empty">Copy, share, or drag text and images here to keep them in Sidebar.</string>
     <string name="smart_clipboard_image">Image</string>
     <string name="smart_clipboard_copy">Copy again</string>
@@ -82,7 +82,7 @@
     <string name="smart_clipboard_unsupported">Unsupported content type</string>
     <string name="smart_clipboard_file_too_large">File is too large to save (Max 100MB)</string>
     <string name="smart_clipboard_enabled">Smart Clipboard enabled</string>
-    <string name="smart_clipboard_clear_history">Clear history now</string>
+    <string name="smart_clipboard_clear_history">Clear unpinned history</string>
     <string name="smart_clipboard_clear_title">Clear Clipboard</string>
     <string name="smart_clipboard_clear_message">Are you sure you want to clear unpinned clipboard history?</string>
     <string name="smart_clipboard_cancel">Cancel</string>
