@@ -48,6 +48,7 @@
     <string name="sidebar_tap_to_open_summary">Open the sidebar drawer when the slider is tapped</string>
     <string name="sidebar_swipe_to_open_title">Open drawer on swipe</string>
     <string name="sidebar_swipe_to_open_summary">Open the sidebar drawer when the slider is swiped horizontally</string>
+    <string name="sidebar_last_open_method_summary">To turn this off, turn on \"%1$s\" first</string>
     <string name="sidebar_auto_hide_handle_title">Auto-hide sidebar handle</string>
     <string name="sidebar_auto_hide_handle_summary">Fade the handle after 5 seconds of inactivity. You can still swipe from its edge to open Sidebar.</string>
     <string name="sidebar_hide_on_gamespace_title">Hide when GameSpace is active</string>

@@ -57,9 +57,12 @@ fun SidebarSettingsPage(viewModel: SidebarSettingsViewModel) {
             // affordance.
             isFirstLayerPageWhenEmbedded = true,
             actions = {
-                IconButton(onClick = {
-                    context.startActivity(Intent(context, SidebarCustomizationActivity::class.java))
-                }) {
+                IconButton(
+                    onClick = {
+                        context.startActivity(Intent(context, SidebarCustomizationActivity::class.java))
+                    },
+                    enabled = mainChecked.value,
+                ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = "Sidebar customization",

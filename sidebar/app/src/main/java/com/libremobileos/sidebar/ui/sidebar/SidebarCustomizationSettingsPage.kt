@@ -21,6 +21,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +48,7 @@ fun SidebarCustomizationSettingsPage(
     var sliderLength by remember { mutableStateOf(sharedPrefs.getInt("slider_length", 200)) }
     var position by remember { mutableStateOf(sharedPrefs.getInt("sideline_position_x", 1)) }
     var columnCount by remember { mutableStateOf(sharedPrefs.getInt("sidebar_columns", 1)) }
-    var sliderWidth by remember { mutableStateOf(sharedPrefs.getInt("slider_width", 100)) }
+    var sliderWidth by remember { mutableStateOf(sharedPrefs.getInt(SidebarService.SLIDER_WIDTH, SidebarService.DEFAULT_SIDELINE_WIDTH)) }
     var iconSize by remember { mutableStateOf(sharedPrefs.getInt("sidebar_icon_size", SidebarService.DEFAULT_ICON_SIZE)) }
     var iconPadding by remember { mutableStateOf(sharedPrefs.getInt("sidebar_icon_padding", SidebarService.DEFAULT_ICON_PADDING)) }
     var columnSpacing by remember { mutableStateOf(sharedPrefs.getInt("sidebar_column_spacing", 4)) }
@@ -61,6 +62,19 @@ fun SidebarCustomizationSettingsPage(
     var autoHideHandle by remember {
         mutableStateOf(sharedPrefs.getBoolean(SidebarService.SIDEBAR_AUTO_HIDE_HANDLE, false))
     }
+
+    // The handle can be dragged to the other edge while this page is open.
+    DisposableEffect(sharedPrefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == SidebarService.SIDELINE_POSITION_X) position = prefs.getInt(key, 1)
+        }
+        sharedPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { sharedPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    // Without tap and swipe only a drag onto the handle opens the sidebar, so the last one stays on.
+    val tapLocked = tapToOpen && !swipeToOpen
+    val swipeLocked = swipeToOpen && !tapToOpen
 
     fun update(block: SharedPreferences.Editor.() -> Unit) {
         sharedPrefs.edit().apply(block).apply()
@@ -104,7 +118,7 @@ fun SidebarCustomizationSettingsPage(
                             20f..200f,
                         ) {
                             sliderWidth = it.toInt()
-                            update { putInt("slider_width", sliderWidth) }
+                            update { putInt(SidebarService.SLIDER_WIDTH, sliderWidth) }
                         }
                         Text(stringResource(R.string.sidebar_position_label))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,13 +219,21 @@ fun SidebarCustomizationSettingsPage(
                                     onCheckedChange = {
                                         tapToOpen = it
                                         update { putBoolean("sidebar_tap_to_open", it) }
-                                    }
+                                    },
+                                    enabled = !tapLocked,
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(stringResource(R.string.sidebar_tap_to_open_title))
                                     Text(
-                                        text = stringResource(R.string.sidebar_tap_to_open_summary),
+                                        text = if (tapLocked) {
+                                            stringResource(
+                                                R.string.sidebar_last_open_method_summary,
+                                                stringResource(R.string.sidebar_swipe_to_open_title),
+                                            )
+                                        } else {
+                                            stringResource(R.string.sidebar_tap_to_open_summary)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -228,12 +250,20 @@ fun SidebarCustomizationSettingsPage(
                                         swipeToOpen = it
                                         update { putBoolean("sidebar_swipe_to_open", it) }
                                     },
+                                    enabled = !swipeLocked,
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(stringResource(R.string.sidebar_swipe_to_open_title))
                                     Text(
-                                        text = stringResource(R.string.sidebar_swipe_to_open_summary),
+                                        text = if (swipeLocked) {
+                                            stringResource(
+                                                R.string.sidebar_last_open_method_summary,
+                                                stringResource(R.string.sidebar_tap_to_open_title),
+                                            )
+                                        } else {
+                                            stringResource(R.string.sidebar_swipe_to_open_summary)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -271,7 +301,7 @@ fun SidebarCustomizationSettingsPage(
                             sliderLength = 200
                             position = 1
                             columnCount = 1
-                            sliderWidth = 100
+                            sliderWidth = SidebarService.DEFAULT_SIDELINE_WIDTH
                             iconSize = SidebarService.DEFAULT_ICON_SIZE
                             iconPadding = SidebarService.DEFAULT_ICON_PADDING
                             columnSpacing = 4
@@ -284,7 +314,7 @@ fun SidebarCustomizationSettingsPage(
                             update {
                                 putFloat("slider_transparency", transparency); putInt("slider_length", sliderLength)
                                 putInt("sideline_position_x", position); putInt("sidebar_columns", columnCount)
-                                putInt("slider_width", sliderWidth); putInt("sidebar_icon_size", iconSize)
+                                putInt(SidebarService.SLIDER_WIDTH, sliderWidth); putInt("sidebar_icon_size", iconSize)
                                 putInt("sidebar_icon_padding", iconPadding); putInt("sidebar_column_spacing", columnSpacing)
                                 putFloat("sidebar_corner_radius", cornerRadius)
                                 putFloat("sidebar_background_transparency", backgroundTransparency)
