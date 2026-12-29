@@ -436,7 +436,8 @@ private fun SmartClipboardActions(
         {
             SmartClipboardAction(
                 iconRes = R.drawable.smart_clipboard_pin_24,
-                contentDescription = stringResource(R.string.smart_clipboard_pin_description),
+                contentDescription = stringResource(if (item.isPinned) R.string.smart_clipboard_unpin_description
+                    else R.string.smart_clipboard_pin_description),
                 onClick = onPin,
                 size = size,
                 tint = if (item.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
