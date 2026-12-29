@@ -34,6 +34,23 @@ import com.libremobileos.sidebar.R
 import com.libremobileos.sidebar.app.SidebarApplication
 import com.libremobileos.sidebar.utils.Logger
 
+internal data class SidelineSpan(val length: Int, val y: Int)
+
+/** Fits the bar between the insets; [y] is the offset of its centre from the screen's centre. */
+internal fun fitSideline(
+    length: Int,
+    y: Int,
+    screenHeight: Int,
+    topInset: Int,
+    bottomInset: Int,
+): SidelineSpan {
+    val fitted = length.coerceAtMost(screenHeight - topInset - bottomInset).coerceAtLeast(0)
+    val min = topInset + fitted / 2 - screenHeight / 2
+    val max = screenHeight / 2 - bottomInset - fitted / 2
+    // Rounding, or insets taller than the screen, can leave the range empty.
+    return SidelineSpan(fitted, if (min > max) (min + max) / 2 else y.coerceIn(min, max))
+}
+
 class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeListener,
     GestureListener.Callback {
     private val logger = Logger(TAG)
@@ -256,7 +273,6 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             SLIDER_LENGTH, SLIDER_WIDTH, SIDELINE_POSITION_X -> {
                 if (isShowingSideline) {
                     layoutParams.width = getSliderWidth()
-                    layoutParams.height = getSliderLength()
                     updateSidelinePosition()
                     updateViewLayout()
                 }
@@ -303,20 +319,16 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun moveSideline(xChanged: Int, yChanged: Int, positionX: Int, positionY: Int) {
         logger.d("moveSideline xChanged=$xChanged yChanged=$yChanged x=$positionX y=$positionY")
         sidelinePositionX = if (positionX > screenWidth / 2) 1 else -1
-        layoutParams.apply {
-            x = sidelinePositionX * (screenWidth / 2 - offset)
-            y = layoutParams.y + yChanged
-        }
+        layoutParams.x = sidelinePositionX * (screenWidth / 2 - offset)
+        fitSidelineToScreen(layoutParams.y + yChanged)
         updateViewLayout()
     }
 
     override fun endMoveSideline() {
         logger.d("endMoveSideline")
         isMovingSideline = false
-        layoutParams.apply {
-            width = getSliderWidth()
-            y = constrainY(y)
-        }
+        layoutParams.width = getSliderWidth()
+        fitSidelineToScreen(layoutParams.y)
         updateViewLayout()
         if (isPortrait) {
             setIntSp(SIDELINE_POSITION_Y_PORTRAIT, layoutParams.y)
@@ -334,19 +346,17 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
-    private fun constrainY(y: Int): Int {
+    private fun fitSidelineToScreen(y: Int) {
         // Avoid moving sideline into statusbar or navbar region
         val sbHeight = SystemBarUtils.getStatusBarHeight(this)
         val navbarHeight = if (isPortrait) {
             resources.getDimensionPixelSize(com.android.internal.R.dimen.navigation_bar_height)
         } else 0
 
-        val half = getSliderLength() / 2
-        val minVal = -(screenHeight / 2 - sbHeight - half)
-        val maxVal = screenHeight / 2 - navbarHeight - half
-        val newY = y.coerceIn(minVal, maxVal)
-        logger.d("constrainY: $y -> $newY")
-        return newY
+        val span = fitSideline(getSliderLength(), y, screenHeight, sbHeight, navbarHeight)
+        logger.d("fitSidelineToScreen: y $y -> ${span.y} length=${span.length}")
+        layoutParams.height = span.length
+        layoutParams.y = span.y
     }
 
     private fun getSliderLength(): Int {
@@ -385,7 +395,6 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         layoutParams.apply {
             type = LayoutParams.TYPE_APPLICATION_OVERLAY
             width = getSliderWidth()
-            height = getSliderLength()
             flags = LayoutParams.FLAG_NOT_FOCUSABLE or
                     LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -428,7 +437,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         layoutParams.apply {
             x = sidelinePositionX * (screenWidth / 2 - offset)
-            y = constrainY(sidelinePositionY)
+            fitSidelineToScreen(sidelinePositionY)
             logger.d("updateSidelinePosition: ($x,$y)")
 
             if (isPortrait) {
