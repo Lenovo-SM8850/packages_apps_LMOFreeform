@@ -42,12 +42,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.settingslib.spa.framework.compose.rememberDrawablePainter
 import com.libremobileos.sidebar.R
@@ -56,15 +58,28 @@ import com.libremobileos.sidebar.bean.AppInfo
 import com.libremobileos.sidebar.room.SmartClipboardEntity
 import kotlin.math.roundToInt
 
-/** Width the clipboard sheet adds to the panel; the window grows by exactly this much. */
+/** Width the clipboard sheet adds to the panel where the screen has room for it. */
 val CLIPBOARD_SHEET_WIDTH = 280.dp
+
+/** Narrowest sheet that keeps an item's four actions in one row of 48 dp targets. */
+internal val MIN_CLIPBOARD_SHEET_WIDTH = 232.dp
+
+/** Displays whose smallest width is below this get the phone layouts. */
+internal const val COMPACT_WIDTH_DP = 600
+
+/** Width of the icon columns, everything in dp. */
+internal fun iconColumnsWidth(columns: Int, iconSize: Int, iconPadding: Int, spacing: Int) =
+    (iconSize + iconPadding * 2) * columns + spacing * (columns - 1) + 8
+
+internal fun clipboardActionsPerRow(sheetWidth: Dp) =
+    if (sheetWidth >= MIN_CLIPBOARD_SHEET_WIDTH) 4 else 2
 
 // M3 expressive springs: spatial for the sheet width, effects for its alpha
 private val clipboardSpatialSpring = spring<IntSize>(dampingRatio = 0.8f, stiffness = 380f)
 private val clipboardEffectsSpring = spring<Float>(dampingRatio = 1f, stiffness = 1600f)
 
 @Composable
-fun SidebarComposeView(
+internal fun SidebarComposeView(
     viewModel: ServiceViewModel,
     launchApp: (AppInfo) -> Unit,
     dragApp: (AppInfo, Int, android.graphics.Rect) -> Unit,
@@ -74,13 +89,13 @@ fun SidebarComposeView(
     setClipboardExpanded: (Boolean) -> Unit,
     onClipboardCollapsed: () -> Unit,
     panelOnRight: Boolean,
+    fit: PanelFit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val sharedPrefs = context.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
 
     // Get customization settings
-    val columnCount = sharedPrefs.getInt("sidebar_columns", 1)
     val iconSize = sharedPrefs.getInt("sidebar_icon_size", SidebarService.DEFAULT_ICON_SIZE)
     val iconPadding = sharedPrefs.getInt("sidebar_icon_padding", SidebarService.DEFAULT_ICON_PADDING)
     val columnSpacing = sharedPrefs.getInt("sidebar_column_spacing", 4)
@@ -112,8 +127,9 @@ fun SidebarComposeView(
             .collect { idleCollapsed -> if (idleCollapsed) collapsed() }
     }
 
-    val drawerWidth = (iconSize + iconPadding * 2) * columnCount +
-        columnSpacing * (columnCount - 1) + 8
+    val sheetTakesRoom = showSheet || sheetState.currentState || !sheetState.isIdle
+    val columnCount = if (sheetTakesRoom) fit.sheetColumns else fit.columns
+    val drawerWidth = iconColumnsWidth(columnCount, iconSize, iconPadding, columnSpacing)
     val iconColumn: @Composable () -> Unit = {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
@@ -153,7 +169,8 @@ fun SidebarComposeView(
                         ) + fadeOut(clipboardEffectsSpring)
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-                            SmartClipboardSheet(smartClipboardItems, viewModel, hostView)
+                            SmartClipboardSheet(smartClipboardItems, viewModel, hostView,
+                                with(LocalDensity.current) { fit.sheetWidth.toDp() })
                         }
                     }
                 }
@@ -171,12 +188,14 @@ fun SidebarComposeView(
 private fun SmartClipboardSheet(
     smartClipboardItems: List<SmartClipboardEntity>,
     viewModel: ServiceViewModel,
-    hostView: android.view.View
+    hostView: android.view.View,
+    width: Dp
 ) {
+    val compact = LocalConfiguration.current.smallestScreenWidthDp < COMPACT_WIDTH_DP
     LazyColumn(
         contentPadding = PaddingValues(vertical = 4.dp),
         modifier = Modifier
-            .width(CLIPBOARD_SHEET_WIDTH)
+            .width(width)
             .fillMaxHeight()
     ) {
         item {
@@ -199,6 +218,8 @@ private fun SmartClipboardSheet(
             items(smartClipboardItems, key = { it.id }) { item ->
                 SmartClipboardListItem(
                     item = item,
+                    compact = compact,
+                    actionsPerRow = clipboardActionsPerRow(width),
                     onCopy = { viewModel.copySmartClipboardItem(item) },
                     onShare = { viewModel.shareSmartClipboardItem(item) },
                     onDelete = { viewModel.deleteSmartClipboardItem(item) },
@@ -313,12 +334,17 @@ private sealed class SidebarItem {
 @Composable
 private fun SmartClipboardListItem(
     item: SmartClipboardEntity,
+    compact: Boolean,
+    actionsPerRow: Int,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onStartDrag: () -> Boolean,
     onPin: () -> Unit
 ) {
+    val actions: @Composable () -> Unit = {
+        SmartClipboardActions(item, compact, actionsPerRow, onCopy, onShare, onDelete, onPin)
+    }
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -330,7 +356,7 @@ private fun SmartClipboardListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = if (compact) 4.dp else 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -362,32 +388,70 @@ private fun SmartClipboardListItem(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SmartClipboardAction(
-                        iconRes = R.drawable.smart_clipboard_copy_24,
-                        contentDescription = stringResource(R.string.smart_clipboard_copy_description),
-                        onClick = onCopy
-                    )
-                    SmartClipboardAction(
-                        iconRes = R.drawable.smart_clipboard_share_24,
-                        contentDescription = stringResource(R.string.smart_clipboard_share_description),
-                        onClick = onShare
-                    )
-                    SmartClipboardAction(
-                        iconRes = R.drawable.smart_clipboard_delete_24,
-                        contentDescription = stringResource(R.string.smart_clipboard_delete_description),
-                        onClick = onDelete
-                    )
-                    SmartClipboardAction(
-                        iconRes = R.drawable.smart_clipboard_pin_24,
-                        contentDescription = stringResource(R.string.smart_clipboard_pin_description),
-                        onClick = onPin,
-                        tint = if (item.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                if (!compact) actions()
+            }
+        }
+        if (compact) {
+            Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) { actions() }
+        }
+    }
+}
+
+@Composable
+private fun SmartClipboardActions(
+    item: SmartClipboardEntity,
+    compact: Boolean,
+    perRow: Int,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+    onPin: () -> Unit
+) {
+    val size = if (compact) 48.dp else 36.dp
+    val actions = listOf<@Composable () -> Unit>(
+        {
+            SmartClipboardAction(
+                iconRes = R.drawable.smart_clipboard_copy_24,
+                contentDescription = stringResource(R.string.smart_clipboard_copy_description),
+                onClick = onCopy,
+                size = size
+            )
+        },
+        {
+            SmartClipboardAction(
+                iconRes = R.drawable.smart_clipboard_share_24,
+                contentDescription = stringResource(R.string.smart_clipboard_share_description),
+                onClick = onShare,
+                size = size
+            )
+        },
+        {
+            SmartClipboardAction(
+                iconRes = R.drawable.smart_clipboard_delete_24,
+                contentDescription = stringResource(R.string.smart_clipboard_delete_description),
+                onClick = onDelete,
+                size = size
+            )
+        },
+        {
+            SmartClipboardAction(
+                iconRes = R.drawable.smart_clipboard_pin_24,
+                contentDescription = stringResource(R.string.smart_clipboard_pin_description),
+                onClick = onPin,
+                size = size,
+                tint = if (item.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    )
+    Column {
+        actions.chunked(perRow).forEach { row ->
+            Row(
+                modifier = if (compact) Modifier.fillMaxWidth() else Modifier,
+                horizontalArrangement =
+                    if (compact) Arrangement.SpaceBetween else Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                row.forEach { action -> action() }
             }
         }
     }
@@ -459,11 +523,12 @@ private fun SmartClipboardAction(
     iconRes: Int,
     contentDescription: String,
     onClick: () -> Unit,
+    size: Dp,
     tint: androidx.compose.ui.graphics.Color = androidx.compose.material3.LocalContentColor.current
 ) {
     IconButton(
         onClick = onClick,
-        modifier = Modifier.size(36.dp)
+        modifier = Modifier.size(size)
     ) {
         Icon(
             painter = painterResource(iconRes),

@@ -39,6 +39,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.window.OnBackInvokedCallback
@@ -100,6 +101,23 @@ internal class DragHover<T : Any>(
     fun isOn(item: T) = target == item
 }
 
+/** Columns of the panel without and with the clipboard sheet, and the width left for the sheet. */
+internal data class PanelFit(val columns: Int, val sheetColumns: Int, val sheetWidth: Int)
+
+/** Gives up columns, never below one, before the panel or its sheet passes [available]. */
+internal fun fitPanel(
+    columns: Int,
+    available: Int,
+    sheetWidth: Int,
+    minSheetWidth: Int,
+    columnsWidth: (Int) -> Int,
+): PanelFit {
+    fun fitting(space: Int) = (columns downTo 1).firstOrNull { columnsWidth(it) <= space } ?: 1
+    val sheetColumns = fitting(available - minSheetWidth)
+    return PanelFit(fitting(available), sheetColumns,
+        (available - columnsWidth(sheetColumns)).coerceIn(0, sheetWidth))
+}
+
 /**
  * @author KindBrave
  * @since 2023/9/26
@@ -129,9 +147,11 @@ class SidebarView(
     // The window widens once when the sheet opens and narrows after it has folded away
     private var clipboardWindowExpanded = false
     private var collapsedWindowWidth = 0
-    private var clipboardSheetWidth = 0
+    private var expandedWindowWidth = 0
+    private val panelFit = mutableStateOf(PanelFit(1, 1, 0))
     private var baseWindowX = 0
-    private var screenWidth = 0
+    // Width between side navigation bars, where the window manager places this window
+    private var frameWidth = 0
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val layoutParams = LayoutParams()
     private val logger = Logger(TAG)
@@ -275,6 +295,7 @@ class SidebarView(
                         setClipboardExpanded = { setClipboardExpanded(it) },
                         onClipboardCollapsed = { onClipboardCollapsed() },
                         panelOnRight = sidebarPositionX > 0,
+                        fit = panelFit.value,
                         modifier = Modifier.fillMaxHeight(),
                     )
                 }
@@ -379,9 +400,6 @@ class SidebarView(
     private fun setClipboardExpanded(expanded: Boolean) {
         if (isRemoved || clipboardExpanded.value == expanded) return
         if (expanded && !clipboardWindowExpanded && windowView.isAttachedToWindow) {
-            collapsedWindowWidth = windowView.width
-            clipboardSheetWidth = (CLIPBOARD_SHEET_WIDTH.value *
-                context.resources.displayMetrics.density).roundToInt()
             clipboardWindowExpanded = true
             applyWindowWidth()
             updateWindowLayout()
@@ -412,12 +430,12 @@ class SidebarView(
             return
         }
         val collapsed = collapsedWindowWidth
-        val left = ((screenWidth - collapsed) / 2 + baseWindowX)
-            .coerceIn(0, maxOf(0, screenWidth - collapsed))
-        layoutParams.width = collapsed + clipboardSheetWidth
+        val left = ((frameWidth - collapsed) / 2 + baseWindowX)
+            .coerceIn(0, maxOf(0, frameWidth - collapsed))
+        layoutParams.width = expandedWindowWidth
         if (sidebarPositionX > 0) {
             layoutParams.gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
-            layoutParams.x = screenWidth - (left + collapsed)
+            layoutParams.x = frameWidth - (left + collapsed)
         } else {
             layoutParams.gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
             layoutParams.x = left
@@ -667,7 +685,7 @@ class SidebarView(
     }
 
     fun updateSidebarPosition() {
-        screenWidth = context.resources.displayMetrics.widthPixels
+        val screenWidth = context.resources.displayMetrics.widthPixels
         val screenHeight = context.resources.displayMetrics.heightPixels
         val sidebarHeight = if (context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
             screenHeight / 3
@@ -683,9 +701,23 @@ class SidebarView(
         }
 
         baseWindowX = sidebarPositionX * (screenWidth / 2 - OFFSET_X)
+        val metrics = windowManager.currentWindowMetrics
+        val navigation = metrics.windowInsets
+            .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+        val safe = metrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        frameWidth = metrics.bounds.width() - navigation.left - navigation.right
+        updatePanelFit(metrics.bounds.width() - safe.left - safe.right)
         layoutParams.apply {
             height = sidebarHeight + windowView.paddingTop + windowView.paddingBottom
             y = sidebarPositionY
+            if (context.resources.configuration.smallestScreenWidthDp < COMPACT_WIDTH_DP) {
+                val span = fitSideline(height, y,
+                    metrics.bounds.height() - navigation.top - navigation.bottom,
+                    maxOf(0, safe.top - navigation.top), maxOf(0, safe.bottom - navigation.bottom))
+                height = span.length
+                y = span.y
+            }
         }
         applyWindowWidth()
 
@@ -701,6 +733,29 @@ class SidebarView(
                 }
             }
         }
+    }
+
+    private fun updatePanelFit(safeWidth: Int) {
+        val density = context.resources.displayMetrics.density
+        val iconSize = sharedPrefs.getInt(
+            SidebarService.SIDEBAR_ICON_SIZE, SidebarService.DEFAULT_ICON_SIZE)
+        val iconPadding = sharedPrefs.getInt(
+            SidebarService.SIDEBAR_ICON_PADDING, SidebarService.DEFAULT_ICON_PADDING)
+        val spacing = sharedPrefs.getInt(SidebarService.SIDEBAR_COLUMN_SPACING, 4)
+        val columnsWidth = { columns: Int ->
+            (iconColumnsWidth(columns, iconSize, iconPadding, spacing) * density).roundToInt()
+        }
+        val shadow = windowView.paddingLeft + windowView.paddingRight
+        val fit = fitPanel(
+            columns = sharedPrefs.getInt(SidebarService.SIDEBAR_COLUMNS, 1),
+            available = safeWidth - shadow,
+            sheetWidth = (CLIPBOARD_SHEET_WIDTH.value * density).roundToInt(),
+            minSheetWidth = (MIN_CLIPBOARD_SHEET_WIDTH.value * density).roundToInt(),
+            columnsWidth = columnsWidth,
+        )
+        panelFit.value = fit
+        collapsedWindowWidth = shadow + columnsWidth(fit.columns)
+        expandedWindowWidth = shadow + columnsWidth(fit.sheetColumns) + fit.sheetWidth
     }
 
     interface Callback {
