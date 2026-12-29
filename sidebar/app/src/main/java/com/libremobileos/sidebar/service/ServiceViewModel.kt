@@ -462,7 +462,8 @@ class ServiceViewModel(private val application: Application): AndroidViewModel(a
         val clipData = when (item.type) {
             SmartClipboardEntity.TYPE_TEXT -> {
                 val text = item.text ?: return false
-                ClipData.newPlainText(text.take(32), text)
+                // Every drag listener sees the label before the drop.
+                ClipData.newPlainText(appContext.getString(R.string.smart_clipboard_label), text)
             }
             SmartClipboardEntity.TYPE_IMAGE, SmartClipboardEntity.TYPE_FILE -> {
                 val uri = item.getShareableUri() ?: return false
