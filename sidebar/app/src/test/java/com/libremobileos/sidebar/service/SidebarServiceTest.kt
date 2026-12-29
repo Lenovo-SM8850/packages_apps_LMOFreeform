@@ -33,4 +33,19 @@ class SidebarServiceTest {
     fun noUsableHeight() {
         assertEquals(SidelineSpan(0, 50), fitSideline(500, 0, 100, 120, 20))
     }
+
+    @Test
+    fun hiddenBarKeepsOnlyItsOutermostStrip() {
+        // Portrait: the last 30 px of the bar are past the screen edge.
+        assertEquals(RevealStrip(50, 70), revealStrip(1010, 100, 1080, 20, onRight = true))
+        assertEquals(RevealStrip(30, 50), revealStrip(-30, 100, 1080, 20, onRight = false))
+        // Landscape: the bar is inside the screen.
+        assertEquals(RevealStrip(80, 100), revealStrip(2300, 100, 2400, 20, onRight = true))
+        assertEquals(RevealStrip(0, 20), revealStrip(0, 100, 2400, 20, onRight = false))
+    }
+
+    @Test
+    fun narrowBarIsNotWidenedWhenHidden() {
+        assertEquals(RevealStrip(0, 15), revealStrip(1065, 20, 1080, 20, onRight = true))
+    }
 }

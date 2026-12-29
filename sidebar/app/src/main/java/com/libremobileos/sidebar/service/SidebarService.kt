@@ -51,6 +51,19 @@ internal fun fitSideline(
     return SidelineSpan(fitted, if (min > max) (min + max) / 2 else y.coerceIn(min, max))
 }
 
+internal data class RevealStrip(val left: Int, val right: Int)
+
+/**
+ * The outermost [strip] px of a bar that starts at [left] on the screen, in the bar's coordinates.
+ * In portrait the bar's window reaches past the screen edge.
+ */
+internal fun revealStrip(left: Int, width: Int, screenWidth: Int, strip: Int, onRight: Boolean): RevealStrip {
+    val visibleLeft = (-left).coerceIn(0, width)
+    val visibleRight = (screenWidth - left).coerceIn(visibleLeft, width)
+    return if (onRight) RevealStrip(maxOf(visibleLeft, visibleRight - strip), visibleRight)
+        else RevealStrip(visibleLeft, minOf(visibleRight, visibleLeft + strip))
+}
+
 class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeListener,
     GestureListener.Callback {
     private val logger = Logger(TAG)
@@ -100,6 +113,26 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         true
     }
 
+    private val sidelineTouchArea = Rect()
+    // Runs after every layout of the bar, so the exclusion follows its touch area.
+    private val sidelineInsetsListener = ViewTreeObserver.OnComputeInternalInsetsListener { info ->
+        val area = Rect(0, 0, sideLineView.width, sideLineView.height)
+        if (isSidelineAutoHidden) {
+            val location = IntArray(2).also { sideLineView.getLocationOnScreen(it) }
+            val strip = revealStrip(location[0] - sideLineView.translationX.toInt(),
+                sideLineView.width, screenWidth,
+                (REVEAL_STRIP_DP * resources.displayMetrics.density).toInt(), sidelinePositionX > 0)
+            area.left = strip.left
+            area.right = strip.right
+            info.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION)
+            info.touchableRegion.set(area)
+        }
+        if (area != sidelineTouchArea) {
+            sidelineTouchArea.set(area)
+            sideLineView.setSystemGestureExclusionRects(listOf(area))
+        }
+    }
+
     private val sidelineRequestReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             sendSidelineBounds()
@@ -138,6 +171,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         private const val OFFSET_PORTRAIT = 20
         private const val OFFSET_LANDSCAPE = 0
         private const val SIDELINE_AUTO_HIDE_DELAY_MS = 5_000L
+        private const val REVEAL_STRIP_DP = 8
 
         const val DEFAULT_HANDLE_OPACITY = 0.8f
         const val DEFAULT_ICON_SIZE = 40
@@ -410,10 +444,6 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         val transparency = sharedPrefs.getFloat(SLIDER_TRANSPARENCY, DEFAULT_HANDLE_OPACITY)
         sideLineView.alpha = transparency
 
-        sideLineView.setSystemGestureExclusionRects(
-            listOf(Rect(0, 0, getSliderWidth(), getSliderLength()))
-        )
-
         updateSidelinePosition()
 
         isShowingSideline = true
@@ -508,11 +538,14 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 view.setOnDragListener(listener)
                 isMovingSideline = false
                 view.viewTreeObserver.addOnPreDrawListener(sidelineBoundsListener)
+                sidelineTouchArea.setEmpty()
+                view.viewTreeObserver.addOnComputeInternalInsetsListener(sidelineInsetsListener)
             }
 
             override fun onViewDetachedFromWindow(view: View) {
                 view.setOnDragListener(null)
                 view.viewTreeObserver.removeOnPreDrawListener(sidelineBoundsListener)
+                view.viewTreeObserver.removeOnComputeInternalInsetsListener(sidelineInsetsListener)
                 reportSidelineBounds(null)
             }
         })
@@ -605,9 +638,9 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             .alpha(transparency)
             .setDuration(if (isSidelineAutoHidden) 150 else 300)
             .start()
+        isSidelineAutoHidden = false
         // A bar that never left its place moves no frame, yet still has to report again.
         sideLineView.invalidate()
-        isSidelineAutoHidden = false
         if (sharedPrefs.getBoolean(SIDEBAR_AUTO_HIDE_HANDLE, false)) {
             handler.postDelayed(hideSidelineRunnable, SIDELINE_AUTO_HIDE_DELAY_MS)
         }
@@ -622,6 +655,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         isSidelineAutoHidden = true
         sideLineView.animate().cancel()
         sideLineView.animate().alpha(0f).setDuration(300).start()
+        sideLineView.requestLayout()
     }
 
     private fun setIntSp(name: String, value: Int) {
