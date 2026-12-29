@@ -33,7 +33,7 @@
             </intent-filter>
             <meta-data
                 android:name="com.android.settings.category"
-                android:value="com.android.settings.category.ia.apps" />
+                android:value="com.android.settings.category.ia.multi_window" />
             <meta-data
                 android:name="com.android.settings.summary"
                 android:resource="@string/sidebar_summary" />
