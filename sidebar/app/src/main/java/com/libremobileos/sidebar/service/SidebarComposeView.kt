@@ -68,6 +68,7 @@ fun SidebarComposeView(
     viewModel: ServiceViewModel,
     launchApp: (AppInfo) -> Unit,
     dragApp: (AppInfo, Int, android.graphics.Rect) -> Unit,
+    setAppBounds: (AppInfo, android.graphics.Rect?) -> Unit,
     closeSidebar: () -> Unit,
     clipboardExpanded: Boolean,
     setClipboardExpanded: (Boolean) -> Unit,
@@ -122,8 +123,8 @@ fun SidebarComposeView(
             modifier = Modifier.fillMaxHeight().width(drawerWidth.dp),
         ) {
             items(allItems) { item ->
-                SidebarItemView(item, iconSize, iconPadding, viewModel, launchApp, dragApp, closeSidebar,
-                    showSheet, setClipboardExpanded)
+                SidebarItemView(item, iconSize, iconPadding, viewModel, launchApp, dragApp, setAppBounds,
+                    closeSidebar, showSheet, setClipboardExpanded)
             }
         }
     }
@@ -217,6 +218,7 @@ private fun SidebarItemView(
     viewModel: ServiceViewModel,
     launchApp: (AppInfo) -> Unit,
     dragApp: (AppInfo, Int, android.graphics.Rect) -> Unit,
+    setAppBounds: (AppInfo, android.graphics.Rect?) -> Unit,
     closeSidebar: () -> Unit,
     clipboardExpanded: Boolean,
     setClipboardExpanded: (Boolean) -> Unit
@@ -243,6 +245,11 @@ private fun SidebarItemView(
             is SidebarItem.App -> {
                 val host = LocalView.current
                 var dragBounds by remember { mutableStateOf(android.graphics.Rect()) }
+                var rootBounds by remember { mutableStateOf(android.graphics.Rect()) }
+                DisposableEffect(item.appInfo, rootBounds) {
+                    setAppBounds(item.appInfo, rootBounds)
+                    onDispose { setAppBounds(item.appInfo, null) }
+                }
                 val iconSizePx = with(LocalDensity.current) { iconSize.dp.roundToPx() }
                 Image(
                     painter = rememberDrawablePainter(item.appInfo.icon),
@@ -253,6 +260,9 @@ private fun SidebarItemView(
                             val position = IntArray(2)
                             host.getLocationOnScreen(position)
                             val bounds = coordinates.boundsInRoot()
+                            rootBounds = android.graphics.Rect(
+                                bounds.left.roundToInt(), bounds.top.roundToInt(),
+                                bounds.right.roundToInt(), bounds.bottom.roundToInt())
                             dragBounds = android.graphics.Rect(
                                 position[0] + bounds.left.roundToInt(), position[1] + bounds.top.roundToInt(),
                                 position[0] + bounds.right.roundToInt(), position[1] + bounds.bottom.roundToInt())

@@ -12,11 +12,13 @@ import com.android.wm.shell.shared.draganddrop.DragAndDropConstants.EXTRA_SIDEBA
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -67,6 +69,37 @@ import com.libremobileos.sidebar.utils.canLaunchInFloatingWindow
 import java.util.function.Consumer
 import kotlin.math.roundToInt
 
+/** An app, shortcut or task being dragged is not content to put into another app. */
+internal fun isAppDrag(description: ClipDescription?): Boolean =
+    description != null && (description.hasMimeType(ClipDescription.MIMETYPE_APPLICATION_ACTIVITY) ||
+        description.hasMimeType(ClipDescription.MIMETYPE_APPLICATION_SHORTCUT) ||
+        description.hasMimeType(ClipDescription.MIMETYPE_APPLICATION_TASK))
+
+/** Times how long a drag rests on one target. */
+internal class DragHover<T : Any>(
+    private val schedule: (Runnable) -> Unit,
+    private val unschedule: (Runnable) -> Unit,
+    private val onDwell: (T) -> Unit,
+) {
+    private var target: T? = null
+    private val dwell = Runnable { target?.let(onDwell) }
+
+    /** Only a change of target starts the wait again. */
+    fun moveTo(next: T?) {
+        if (next == target) return
+        cancel()
+        target = next ?: return
+        schedule(dwell)
+    }
+
+    fun cancel() {
+        unschedule(dwell)
+        target = null
+    }
+
+    fun isOn(item: T) = target == item
+}
+
 /**
  * @author KindBrave
  * @since 2023/9/26
@@ -103,6 +136,14 @@ class SidebarView(
     private val layoutParams = LayoutParams()
     private val logger = Logger(TAG)
     private val handler = Handler(Looper.getMainLooper())
+    // Icon bounds of the listed apps, in the panel's coordinates.
+    private val appBounds = mutableMapOf<AppInfo, Rect>()
+    private val dragHover = DragHover<AppInfo>(
+        schedule = { handler.postDelayed(it, HOVER_OPEN_DELAY_MS) },
+        unschedule = { handler.removeCallbacks(it) },
+        onDwell = { openHoveredApp(it) },
+    )
+    private var hiddenForHover = false
 
     private val sharedPrefs by lazy {
         context.getSharedPreferences(SidebarApplication.CONFIG, Context.MODE_PRIVATE)
@@ -115,6 +156,7 @@ class SidebarView(
 
     companion object {
         private const val OFFSET_X = 90
+        private const val HOVER_OPEN_DELAY_MS = 500L
         // Match the system volume controls' backdrop blur.
         private const val DRAWER_BLUR_DP = 34
         private const val SHADOW_RADIUS_DP = 8
@@ -169,6 +211,7 @@ class SidebarView(
 
             override fun onConfigurationChanged(newConfig: Configuration) {
                 super.onConfigurationChanged(newConfig)
+                dragHover.cancel()
                 updatePanelShape()
                 updatePanelTint(windowManager.isCrossWindowBlurEnabled)
             }
@@ -226,6 +269,7 @@ class SidebarView(
                         viewModel = viewModel,
                         launchApp = { launchAppInFloatingWindow(it) },
                         dragApp = { app, size, bounds -> startAppDrag(app, size, bounds) },
+                        setAppBounds = { app, bounds -> setAppBounds(app, bounds) },
                         closeSidebar = { removeView() },
                         clipboardExpanded = clipboardExpanded.value,
                         setClipboardExpanded = { setClipboardExpanded(it) },
@@ -261,6 +305,20 @@ class SidebarView(
         }
         val panelPath = Path()
         windowView = object : FrameLayout(context) {
+            private val screenOffReceiver = object : BroadcastReceiver() {
+                override fun onReceive(receiverContext: Context, intent: Intent) = dragHover.cancel()
+            }
+
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                context.registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            }
+
+            override fun onDetachedFromWindow() {
+                context.unregisterReceiver(screenOffReceiver)
+                super.onDetachedFromWindow()
+            }
+
             override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
                 super.onLayout(changed, left, top, right, bottom)
                 invalidate()
@@ -284,7 +342,11 @@ class SidebarView(
 
             override fun dispatchDragEvent(event: DragEvent): Boolean {
                 val handled = super.dispatchDragEvent(event)
-                if (event.action == DragEvent.ACTION_DRAG_ENDED && appDragInProgress) {
+                if (event.action != DragEvent.ACTION_DRAG_ENDED) return handled
+                dragHover.cancel()
+                if (hiddenForHover) {
+                    removeView()
+                } else if (appDragInProgress) {
                     setPanelOnlyDragTarget(false)
                     val surface = event.dragSurface
                     if (!event.result && surface != null && surface.isValid) {
@@ -370,6 +432,25 @@ class SidebarView(
     private fun launchAppInFloatingWindow(appInfo: AppInfo) {
         SidebarAppLauncher.open(context, appInfo, composeView.display?.displayId ?: context.displayId,
             isAbandoned = { isRemoved }) { handled -> if (handled) removeView() }
+    }
+
+    private fun setAppBounds(app: AppInfo, bounds: Rect?) {
+        if (bounds == null) appBounds.remove(app) else appBounds[app] = bounds
+    }
+
+    private fun appAt(x: Float, y: Float): AppInfo? =
+        appBounds.entries.firstOrNull { it.value.contains(x.toInt(), y.toInt()) }?.key
+
+    /** Hides the panel but keeps its window, which the running drag may have started from. */
+    private fun openHoveredApp(app: AppInfo) {
+        SidebarAppLauncher.openForDrag(context, app, composeView.display?.displayId ?: context.displayId,
+            isAbandoned = { isRemoved || !dragHover.isOn(app) }) { handled ->
+            if (handled) {
+                dragHover.cancel()
+                hiddenForHover = true
+                hideForAppDrag()
+            }
+        }
     }
 
     private fun startAppDrag(appInfo: AppInfo, iconSize: Int, sourceBounds: Rect) {
@@ -526,16 +607,25 @@ class SidebarView(
                     viewModel.supportsSmartClipboardContent(event.clipDescription)
                 }
                 DragEvent.ACTION_DROP -> {
+                    dragHover.cancel()
                     if (!viewModel.supportsSmartClipboardContent(event.clipDescription)) {
                         return@setOnDragListener false
                     }
                     if (!viewModel.importClipboardDrop(event)) return@setOnDragListener false
                     true
                 }
-                DragEvent.ACTION_DRAG_ENTERED,
-                DragEvent.ACTION_DRAG_LOCATION,
+                DragEvent.ACTION_DRAG_LOCATION -> {
+                    if (!hiddenForHover && !isAppDrag(event.clipDescription)) {
+                        dragHover.moveTo(appAt(event.x, event.y))
+                    }
+                    true
+                }
                 DragEvent.ACTION_DRAG_EXITED,
-                DragEvent.ACTION_DRAG_ENDED -> true
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    dragHover.cancel()
+                    true
+                }
+                DragEvent.ACTION_DRAG_ENTERED -> true
                 else -> false
             }
         }
@@ -555,6 +645,7 @@ class SidebarView(
 
     fun removeView() {
         if (isRemoved) return
+        dragHover.cancel()
         if (appDragInProgress) {
             removeAfterAppDrag = true
             hideForAppDrag()

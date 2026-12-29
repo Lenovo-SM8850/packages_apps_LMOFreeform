@@ -5,8 +5,12 @@
 package com.libremobileos.sidebar.app
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.ActivityOptions
+import android.app.ActivityTaskManager
+import android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM
 import android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN
+import android.app.WindowConfiguration.WINDOWING_MODE_PINNED
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -55,6 +59,35 @@ internal object SidebarAppLauncher {
                             launch(context, app, resultCode == Activity.RESULT_OK))
                 }
             }, null, Activity.RESULT_CANCELED, null, null)
+    }
+
+    /**
+     * Opens the app a content drag rests on. One already on screen only comes forward, and one that
+     * cannot float is left alone without a message, so [onResult] is not called for it.
+     */
+    fun openForDrag(
+        context: Context,
+        app: AppInfo,
+        displayId: Int,
+        isAbandoned: () -> Boolean,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val visible = ActivityTaskManager.getInstance().getTasks(100, false).firstOrNull {
+            it.displayId == displayId && it.isVisible && it.userId == app.userId &&
+                it.windowingMode != WINDOWING_MODE_PINNED &&
+                it.baseActivity?.packageName == app.packageName
+        }
+        if (visible != null) {
+            // Only a freeform window can be behind others; a visible pane is already in front.
+            if (visible.windowingMode == WINDOWING_MODE_FREEFORM) {
+                context.getSystemService(ActivityManager::class.java)!!
+                    .moveTaskToFront(visible.taskId, 0)
+            }
+            onResult(true)
+        } else if (context.canLaunchInFloatingWindow(
+                ComponentName(app.packageName, app.activityName), app.userId)) {
+            open(context, app, displayId, isAbandoned, onResult)
+        }
     }
 
     private fun launch(context: Context, app: AppInfo, fullscreenRequested: Boolean): Boolean {

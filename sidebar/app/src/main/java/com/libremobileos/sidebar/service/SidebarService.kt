@@ -84,6 +84,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     private var sidebarView: SidebarView? = null
+    private var panelOpenedByDrag = false
 
     // Shell keeps its own edge handles clear of the sideline, and drops the area if we die.
     private val sidelineOwner = Binder()
@@ -373,6 +374,7 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 logger.d("sidebar view removed")
                 sidebarView = null
                 isShowingSidebar = false
+                panelOpenedByDrag = false
                 if (showSideline && !sidebarHiddenByGameSpace) {
                     showSidelineForInteraction()
                 }
@@ -486,12 +488,18 @@ class SidebarService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 DragEvent.ACTION_DRAG_ENTERED -> {
                     if (!isShowingSidebar && viewModel.supportsSmartClipboardContent(event.clipDescription)) {
                         showSidebar()
+                        panelOpenedByDrag = true
                     }
                     true
                 }
+                DragEvent.ACTION_DRAG_ENDED -> {
+                    // Nothing took the drop, so the panel this drag opened has no reason to stay.
+                    if (panelOpenedByDrag && !event.result) sidebarView?.removeView()
+                    panelOpenedByDrag = false
+                    true
+                }
                 DragEvent.ACTION_DRAG_LOCATION,
-                DragEvent.ACTION_DRAG_EXITED,
-                DragEvent.ACTION_DRAG_ENDED -> true
+                DragEvent.ACTION_DRAG_EXITED -> true
                 else -> false
             }
         }
