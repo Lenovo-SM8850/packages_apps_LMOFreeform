@@ -19,6 +19,7 @@ import com.libremobileos.sidebar.bean.AppInfo
 import com.libremobileos.sidebar.ui.all_app.AllAppActivity
 import com.libremobileos.sidebar.utils.Logger
 import com.libremobileos.sidebar.utils.canLaunchInFloatingWindow
+import com.libremobileos.sidebar.utils.supportsFloatingWindows
 
 internal object SidebarAppLauncher {
     private val logger = Logger("SidebarAppLauncher")
@@ -37,7 +38,7 @@ internal object SidebarAppLauncher {
         val component = ComponentName(app.packageName, app.activityName)
         // The app drawer is a fullscreen sheet of its own, not a floating window.
         if (component == ComponentName(context, AllAppActivity::class.java)) {
-            onResult(launch(context, app, fullscreen = true))
+            onResult(launch(context, app, fullscreenRequested = true))
             return
         }
         // Shell also knows overview visibility, which a HOME activity type alone cannot distinguish.
@@ -56,7 +57,9 @@ internal object SidebarAppLauncher {
             }, null, Activity.RESULT_CANCELED, null, null)
     }
 
-    private fun launch(context: Context, app: AppInfo, fullscreen: Boolean): Boolean {
+    private fun launch(context: Context, app: AppInfo, fullscreenRequested: Boolean): Boolean {
+        // Without window support the sidebar still opens apps, in fullscreen.
+        val fullscreen = fullscreenRequested || !context.supportsFloatingWindows()
         val componentName = ComponentName(app.packageName, app.activityName)
         if (!fullscreen && !context.canLaunchInFloatingWindow(componentName, app.userId)) {
             Toast.makeText(context, R.string.floating_window_unavailable, Toast.LENGTH_SHORT).show()

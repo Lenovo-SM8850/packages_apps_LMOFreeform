@@ -9,8 +9,10 @@ import android.content.pm.ApplicationInfo
 import android.graphics.drawable.Drawable
 import android.os.UserHandle
 import android.provider.Settings
+import android.view.Display
 import com.android.internal.policy.DesktopModeCompatPolicy
 import com.android.internal.policy.WindowingExemptionsInfo
+import com.android.wm.shell.shared.desktopmode.DesktopState
 
 fun Application.getBadgedIcon(appInfo: ApplicationInfo, userHandle: UserHandle): Drawable =
     packageManager.getUserBadgedIcon(
@@ -21,8 +23,12 @@ fun Application.getBadgedIcon(appInfo: ApplicationInfo, userHandle: UserHandle):
 fun Application.getBadgedIcon(appInfo: ApplicationInfo, userId: Int): Drawable =
     getBadgedIcon(appInfo, UserHandle.of(userId))
 
+fun Context.supportsFloatingWindows(): Boolean =
+    DesktopState.getInstance(this).isFloatingWindowSupportedOnDisplay(Display.DEFAULT_DISPLAY)
+
 fun Context.canLaunchInFloatingWindow(component: ComponentName, userId: Int): Boolean =
     runCatching {
+        if (!supportsFloatingWindows()) return@runCatching false
         val userContext = createContextAsUser(UserHandle.of(userId), 0)
         val info = userContext.packageManager.getActivityInfo(component, 0)
         val nonResizablePolicy = userContext.resources.getInteger(
